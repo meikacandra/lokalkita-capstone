@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createAdminRouter } from '../modules/admin/admin.routes.js';
 import { createAuthRouter } from '../modules/auth/auth.routes.js';
+import { createCartRouter } from '../modules/cart/cart.routes.js';
 import { createDiscoveryRouter } from '../modules/discovery/discovery.routes.js';
 import { createHealthRouter } from '../modules/health/health.routes.js';
 import { createUmkmRouter } from '../modules/umkm/umkm.routes.js';
@@ -13,6 +14,7 @@ export function createApiV1Router({
   adminService = null,
   discoveryService = null,
   umkmService = null,
+  cartService = null,
 }) {
   const router = Router();
 
@@ -54,6 +56,16 @@ export function createApiV1Router({
       '/umkm',
       createUmkmRouter({
         umkmService,
+        authenticateMiddleware,
+      })
+    );
+  }
+
+  if (cartService && authenticateMiddleware) {
+    router.use(
+      '/cart',
+      createCartRouter({
+        cartService,
         authenticateMiddleware,
       })
     );

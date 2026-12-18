@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "LokalKita API v1 (Phase 5 — 21 Endpoints)",
+    "name": "LokalKita API v1 (Phase 6 — 22 Endpoints Complete)",
     "_postman_id": "a7f2d9b4-5c1e-4b88-9e2a-3f4c8d1b5e01",
-    "description": "Koleksi Postman resmi LokalKita REST API (/api/v1) mencakup 21 endpoint terimplementasi hingga Phase 5 (Health, Auth, Admin UMKM & Products, Homepage & Product Discovery, UMKM Discovery). Jangan pernah mengisi atau melakukan commit secret nyata ke file ini.",
+    "description": "Koleksi Postman resmi LokalKita REST API (/api/v1) mencakup seluruh 22 endpoint MVP terimplementasi hingga Phase 6 (Health, Auth, Admin UMKM & Products, Homepage & Product Discovery, UMKM Discovery, dan Server-Side Cart Validation). Jangan pernah mengisi atau melakukan commit secret nyata ke file ini.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -672,6 +672,165 @@
               { "key": "Accept", "value": "application/json" }
             ],
             "url": "{{baseUrl}}/umkm/{{umkmId}}/products?page=1&limit=20"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Cart Validation",
+      "item": [
+        {
+          "name": "POST Validate Cart — Success (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Verified merchant, items & subtotal returned', () => {",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.merchant.whatsappNumber).to.match(/^62[0-9]{8,13}$/);",
+                  "  pm.expect(body.data.merchantSubtotal).to.be.a('number');",
+                  "  pm.expect(body.data.orderId).to.be.undefined;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchantId\": \"{{umkmId}}\",\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 2,\n      \"displayedUnitPrice\": 45000\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/cart/validate"
+          }
+        },
+        {
+          "name": "POST Validate Cart — Price Changed (409 PRICE_CHANGED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 409 Conflict', () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test('PRICE_CHANGED with updatedSummary', () => {",
+                  "  pm.expect(body.success).to.eql(false);",
+                  "  pm.expect(body.error.code).to.eql('PRICE_CHANGED');",
+                  "  pm.expect(body.error.updatedSummary).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchantId\": \"{{umkmId}}\",\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 2,\n      \"displayedUnitPrice\": 1000\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/cart/validate"
+          }
+        },
+        {
+          "name": "POST Validate Cart — Product Unavailable (409 PRODUCT_UNAVAILABLE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 409 Conflict', () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test('PRODUCT_UNAVAILABLE returned', () => pm.expect(body.error.code).to.eql('PRODUCT_UNAVAILABLE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchantId\": \"{{umkmId}}\",\n  \"items\": [\n    {\n      \"productId\": \"99999999-9999-4999-8999-999999999999\",\n      \"quantity\": 1,\n      \"displayedUnitPrice\": 28000\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/cart/validate"
+          }
+        },
+        {
+          "name": "POST Validate Cart — Invalid Empty Cart (400 EMPTY_CART)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test('EMPTY_CART returned', () => pm.expect(body.error.code).to.eql('EMPTY_CART'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchantId\": \"{{umkmId}}\",\n  \"items\": []\n}"
+            },
+            "url": "{{baseUrl}}/cart/validate"
+          }
+        },
+        {
+          "name": "POST Validate Cart — Forbidden for Admin (403 FORBIDDEN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "const body = pm.response.json();",
+                  "pm.test('FORBIDDEN returned for ADMIN', () => pm.expect(body.error.code).to.eql('FORBIDDEN'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"merchantId\": \"{{umkmId}}\",\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 1,\n      \"displayedUnitPrice\": 45000\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/cart/validate"
           }
         }
       ]

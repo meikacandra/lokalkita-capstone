@@ -40,6 +40,7 @@ export function errorHandlerMiddleware(err, _req, res, next) {
       code: err.code,
       message: err.message,
       details: err.details,
+      extra: err.extra,
     });
   }
 

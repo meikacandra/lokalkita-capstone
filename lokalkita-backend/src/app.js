@@ -8,6 +8,7 @@ import { errorHandlerMiddleware } from './middlewares/error_handler.js';
 import { notFoundMiddleware } from './middlewares/not_found.js';
 import { createAdminService } from './modules/admin/admin.service.js';
 import { createAuthService } from './modules/auth/auth.service.js';
+import { createCartService } from './modules/cart/cart.service.js';
 import { createDiscoveryService } from './modules/discovery/discovery.service.js';
 import { createUmkmService } from './modules/umkm/umkm.service.js';
 import { createApiV1Router } from './routes/index.js';
@@ -30,6 +31,8 @@ export function createApp({
   adminService: injectedAdminService = null,
   discoveryService: injectedDiscoveryService = null,
   umkmService: injectedUmkmService = null,
+  cartService: injectedCartService = null,
+  cartStore = null,
   mountTestRoutes = null,
 } = {}) {
   const app = express();
@@ -102,6 +105,8 @@ export function createApp({
   const discoveryService =
     injectedDiscoveryService || (pool ? createDiscoveryService({ pool }) : null);
   const umkmService = injectedUmkmService || (pool ? createUmkmService({ pool }) : null);
+  const cartService =
+    injectedCartService || (pool || cartStore ? createCartService({ pool, cartStore }) : null);
 
   // Mount /api/v1 routes
   app.use(
@@ -114,6 +119,7 @@ export function createApp({
       adminService,
       discoveryService,
       umkmService,
+      cartService,
     })
   );
 

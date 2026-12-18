@@ -17,13 +17,20 @@ export function sendPaginated(res, data, meta, statusCode = 200) {
   });
 }
 
-export function sendError(res, { statusCode = 500, code = 'INTERNAL_ERROR', message, details = [] }) {
+export function sendError(
+  res,
+  { statusCode = 500, code = 'INTERNAL_ERROR', message, details = [], extra = null }
+) {
+  const errorPayload = {
+    code,
+    message,
+    details: Array.isArray(details) ? details : [],
+  };
+  if (extra && typeof extra === 'object') {
+    Object.assign(errorPayload, extra);
+  }
   return res.status(statusCode).json({
     success: false,
-    error: {
-      code,
-      message,
-      details: Array.isArray(details) ? details : [],
-    },
+    error: errorPayload,
   });
 }
