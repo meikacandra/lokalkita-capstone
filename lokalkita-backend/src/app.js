@@ -1,0 +1,82 @@
+import cors from 'cors';
+import express from 'express';
+import { rateLimit } from 'express-rate-limit';
+import helmet from 'helmet';
+import { errorHandlerMiddleware } from './middlewares/error_handler.js';
+import { notFoundMiddleware } from './middlewares/not_found.js';
+import { createApiV1Router } from './routes/index.js';
+import { sendError } from './utils/api_response.js';
+
+/**
+ * Builds an Express application instance without starting a network listener.
+ * Independently importable for Supertest and integration tests.
+ */
+export function createApp({
+  corsOrigins = [],
+  rateLimitConfig = { windowMs: 15 * 60 * 1000, max: 100 },
+  checkReadiness = async () => false,
+  mountTestRoutes = null,
+} = {}) {
+  const app = express();
+  const allowedOrigins = new Set(corsOrigins);
+
+  // Disable unnecessary framework-identifying header
+  app.disable('x-powered-by');
+
+  // Security headers
+  app.use(helmet());
+
+  // Restricted browser CORS allowlist; native clients (Flutter, Postman, curl)
+  // without an Origin header are allowed without granting unrestricted browser CORS.
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin) {
+          return callback(null, true);
+        }
+        if (allowedOrigins.has(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
+      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+      credentials: false,
+      optionsSuccessStatus: 204,
+    })
+  );
+
+  // Global rate limiting with standard JSON error envelope
+  const globalLimiter = rateLimit({
+    windowMs: rateLimitConfig.windowMs,
+    limit: rateLimitConfig.max,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler(_req, res) {
+      return sendError(res, {
+        statusCode: 429,
+        code: 'RATE_LIMITED',
+        message: 'Terlalu banyak permintaan. Silakan coba lagi beberapa saat.',
+        details: [],
+      });
+    },
+  });
+  app.use('/api/v1', globalLimiter);
+
+  // Strict JSON body size limit (100kb per API Contract)
+  app.use(express.json({ limit: '100kb' }));
+
+  // Mount /api/v1 routes
+  app.use('/api/v1', createApiV1Router({ checkReadiness }));
+
+  // Optional hook strictly for unit-testing middleware behavior in automated tests
+  if (typeof mountTestRoutes === 'function') {
+    mountTestRoutes(app);
+  }
+
+  // Fallback 404 JSON & centralized error handling
+  app.use(notFoundMiddleware);
+  app.use(errorHandlerMiddleware);
+
+  return app;
+}
