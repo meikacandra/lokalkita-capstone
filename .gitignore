@@ -73,6 +73,10 @@ lokalkita-backend/node_modules/
 **/*credentials*.json
 **/*service-account*.json
 
+# Built mobile binaries (never commit APKs/AABs to Git)
+*.apk
+*.aab
+
 # Local private backups
 .local_backups/
 backups/
