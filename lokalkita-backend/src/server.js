@@ -12,7 +12,7 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
 async function startServer() {
   let config;
   try {
-    config = loadRuntimeEnv({ requireDatabase: true, requireJwt: false });
+    config = loadRuntimeEnv({ requireDatabase: true, requireJwt: true });
   } catch (err) {
     console.error(`[STARTUP_CONFIG_ERROR] ${sanitizeErrorMessage(err)}`);
     process.exit(1);
@@ -22,7 +22,11 @@ async function startServer() {
   const app = createApp({
     corsOrigins: config.corsOrigins,
     rateLimitConfig: config.rateLimit,
+    authRateLimitConfig: config.authRateLimit,
     checkReadiness: () => checkDatabaseReadiness(pool),
+    pool,
+    jwtConfig: config.jwt,
+    bcryptRounds: config.bcryptRounds,
   });
 
   const server = app.listen(config.port, config.host, () => {
@@ -34,7 +38,7 @@ async function startServer() {
       `[LokalKita API] Runtime DB role configured (${config.database.envVarName}, TLS strict=${Boolean(config.database.ssl)})`
     );
     console.log(
-      `[LokalKita API] CORS allowlist count: ${config.corsOrigins.length}`
+      `[LokalKita API] Auth enabled (JWT HS256, expiresIn=${config.jwt.expiresIn}, CORS allowlist=${config.corsOrigins.length})`
     );
   });
 

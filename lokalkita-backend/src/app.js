@@ -2,8 +2,11 @@ import cors from 'cors';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
+import { createAuthenticateMiddleware } from './middlewares/authenticate.js';
+import { authorizeRoles } from './middlewares/authorize.js';
 import { errorHandlerMiddleware } from './middlewares/error_handler.js';
 import { notFoundMiddleware } from './middlewares/not_found.js';
+import { createAuthService } from './modules/auth/auth.service.js';
 import { createApiV1Router } from './routes/index.js';
 import { sendError } from './utils/api_response.js';
 
@@ -14,7 +17,13 @@ import { sendError } from './utils/api_response.js';
 export function createApp({
   corsOrigins = [],
   rateLimitConfig = { windowMs: 15 * 60 * 1000, max: 100 },
+  authRateLimitConfig = { windowMs: 15 * 60 * 1000, max: 15 },
   checkReadiness = async () => false,
+  pool = null,
+  jwtConfig = null,
+  bcryptRounds = 12,
+  authUserStore = null,
+  findUserById = null,
   mountTestRoutes = null,
 } = {}) {
   const app = express();
@@ -66,12 +75,37 @@ export function createApp({
   // Strict JSON body size limit (100kb per API Contract)
   app.use(express.json({ limit: '100kb' }));
 
-  // Mount /api/v1 routes
-  app.use('/api/v1', createApiV1Router({ checkReadiness }));
+  // Build auth services & reusable auth middleware when JWT + DB/test store are configured
+  let authService = null;
+  let authenticateMiddleware = null;
+  if (jwtConfig?.secret && (pool || (authUserStore && findUserById))) {
+    authService = createAuthService({
+      pool,
+      jwtConfig,
+      bcryptRounds,
+      userStore: authUserStore,
+    });
+    authenticateMiddleware = createAuthenticateMiddleware({
+      pool,
+      jwtConfig,
+      findUserById,
+    });
+  }
 
-  // Optional hook strictly for unit-testing middleware behavior in automated tests
+  // Mount /api/v1 routes
+  app.use(
+    '/api/v1',
+    createApiV1Router({
+      checkReadiness,
+      authService,
+      authenticateMiddleware,
+      authRateLimitConfig,
+    })
+  );
+
+  // Optional hook strictly for unit-testing middleware & RBAC behavior in automated tests
   if (typeof mountTestRoutes === 'function') {
-    mountTestRoutes(app);
+    mountTestRoutes(app, { authenticateMiddleware, authorizeRoles });
   }
 
   // Fallback 404 JSON & centralized error handling

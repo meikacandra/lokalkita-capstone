@@ -3,6 +3,22 @@ import {
   isConfiguredValue,
   loadDbConfig,
 } from '../../database/config/db_env.js';
+import { parseExpiresInToSeconds } from '../utils/jwt.js';
+
+const WEAK_JWT_SECRETS = new Set([
+  'secret',
+  'jwt_secret',
+  'jwt-secret',
+  'changeme',
+  'change-me',
+  'password',
+  '123456',
+  '12345678',
+  'lokalkita',
+  'lokalkita-secret',
+  'supersecret',
+  'test-secret',
+]);
 
 const runtimeEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -26,7 +42,21 @@ const runtimeEnvSchema = z.object({
     .min(1)
     .max(10000)
     .default(100),
+  AUTH_RATE_LIMIT_MAX: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(1000)
+    .default(15),
+  BCRYPT_ROUNDS: z.coerce
+    .number()
+    .int()
+    .min(10)
+    .max(14)
+    .default(12),
   JWT_EXPIRES_IN: z.string().trim().min(1).default('24h'),
+  JWT_ISSUER: z.string().trim().min(1).default('lokalkita-api'),
+  JWT_AUDIENCE: z.string().trim().min(1).default('lokalkita-clients'),
 });
 
 /**
@@ -70,11 +100,38 @@ export function parseCorsOrigins(rawValue) {
 }
 
 /**
- * Loads and validates runtime configuration for Express.
- * Intentionally uses DATABASE_URL (restricted runtime role) and NEVER requires
- * MIGRATION_DATABASE_URL, SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD, or Phase 4 JWT_SECRET.
+ * Validates that JWT_SECRET has at least 256 bits (32 UTF-8 bytes) and is not a weak/placeholder value.
+ * Never reveals the secret in error messages.
  */
-export function loadRuntimeEnv({ requireDatabase = true, requireJwt = false } = {}) {
+export function validateJwtSecret(rawSecret) {
+  if (!isConfiguredValue(rawSecret)) {
+    throw new Error(
+      'Environment variable JWT_SECRET belum dikonfigurasi di lokalkita-backend/.env.'
+    );
+  }
+
+  const trimmed = rawSecret.trim();
+  if (WEAK_JWT_SECRETS.has(trimmed.toLowerCase())) {
+    throw new Error(
+      'Environment variable JWT_SECRET menggunakan nilai default yang lemah. Buat secret acak kriptografis minimal 32 byte.'
+    );
+  }
+
+  if (Buffer.byteLength(trimmed, 'utf8') < 32) {
+    throw new Error(
+      'Environment variable JWT_SECRET harus memiliki panjang minimal 32 byte (256 bit).'
+    );
+  }
+
+  return trimmed;
+}
+
+/**
+ * Loads and validates runtime configuration for Express.
+ * Uses DATABASE_URL (restricted runtime role) and NEVER requires
+ * MIGRATION_DATABASE_URL, SEED_ADMIN_EMAIL, or SEED_ADMIN_PASSWORD.
+ */
+export function loadRuntimeEnv({ requireDatabase = true, requireJwt = true } = {}) {
   const parsed = runtimeEnvSchema.safeParse({
     NODE_ENV: process.env.NODE_ENV || undefined,
     HOST: process.env.HOST || undefined,
@@ -82,7 +139,11 @@ export function loadRuntimeEnv({ requireDatabase = true, requireJwt = false } = 
     CORS_ORIGINS: process.env.CORS_ORIGINS || '',
     RATE_LIMIT_WINDOW_MS: process.env.RATE_LIMIT_WINDOW_MS || undefined,
     RATE_LIMIT_MAX: process.env.RATE_LIMIT_MAX || undefined,
+    AUTH_RATE_LIMIT_MAX: process.env.AUTH_RATE_LIMIT_MAX || undefined,
+    BCRYPT_ROUNDS: process.env.BCRYPT_ROUNDS || undefined,
     JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || undefined,
+    JWT_ISSUER: process.env.JWT_ISSUER || undefined,
+    JWT_AUDIENCE: process.env.JWT_AUDIENCE || undefined,
   });
 
   if (!parsed.success) {
@@ -96,12 +157,13 @@ export function loadRuntimeEnv({ requireDatabase = true, requireJwt = false } = 
 
   const corsOrigins = parseCorsOrigins(parsed.data.CORS_ORIGINS);
   const database = requireDatabase ? loadDbConfig({ role: 'runtime' }) : null;
+  const jwtExpiresInSeconds = parseExpiresInToSeconds(parsed.data.JWT_EXPIRES_IN);
 
-  const jwtSecretConfigured = isConfiguredValue(process.env.JWT_SECRET);
-  if (requireJwt && !jwtSecretConfigured) {
-    throw new Error(
-      'Environment variable JWT_SECRET belum dikonfigurasi untuk operasi autentikasi.'
-    );
+  let validatedJwtSecret = null;
+  if (requireJwt) {
+    validatedJwtSecret = validateJwtSecret(process.env.JWT_SECRET);
+  } else if (isConfiguredValue(process.env.JWT_SECRET)) {
+    validatedJwtSecret = validateJwtSecret(process.env.JWT_SECRET);
   }
 
   return Object.freeze({
@@ -109,14 +171,22 @@ export function loadRuntimeEnv({ requireDatabase = true, requireJwt = false } = 
     host: parsed.data.HOST,
     port: parsed.data.PORT,
     corsOrigins,
+    bcryptRounds: parsed.data.BCRYPT_ROUNDS,
     rateLimit: Object.freeze({
       windowMs: parsed.data.RATE_LIMIT_WINDOW_MS,
       max: parsed.data.RATE_LIMIT_MAX,
     }),
+    authRateLimit: Object.freeze({
+      windowMs: parsed.data.RATE_LIMIT_WINDOW_MS,
+      max: parsed.data.AUTH_RATE_LIMIT_MAX,
+    }),
     jwt: Object.freeze({
-      configured: jwtSecretConfigured,
-      secret: jwtSecretConfigured ? process.env.JWT_SECRET.trim() : null,
+      configured: Boolean(validatedJwtSecret),
+      secret: validatedJwtSecret,
       expiresIn: parsed.data.JWT_EXPIRES_IN,
+      expiresInSeconds: jwtExpiresInSeconds,
+      issuer: parsed.data.JWT_ISSUER,
+      audience: parsed.data.JWT_AUDIENCE,
     }),
     database,
   });
