@@ -1,0 +1,24 @@
+{
+  "name": "lokalkita-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Custom Node.js + Express REST API and PostgreSQL database tooling for LokalKita (UMKM Kota Padang).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "db:check": "node database/check_connection.js",
+    "db:check:runtime": "node database/check_connection.js --role=runtime",
+    "db:migrate": "node database/run_migrations.js",
+    "db:provision:runtime": "node database/security/provision_runtime_role.js",
+    "db:seed": "node database/seeds/seed_demo_data.js",
+    "db:seed:admin": "node database/seeds/seed_admin.js",
+    "db:verify": "node database/verify_database.js"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "dotenv": "^18.0.10",
+    "pg": "^8.23.1"
+  }
+}
