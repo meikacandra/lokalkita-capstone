@@ -17,6 +17,7 @@ abstract final class SampleProducts {
       updatedAt: '7 Des 2026, 08:00 WIB',
       description:
           'Brownies panggang cokelat pekat ukuran 20×10 cm dengan taburan almond panggang dan choco chips. Dipanggang setiap pagi tanpa bahan pengawet.',
+      imageAsset: 'assets/images/products/brownies-cokelat-panggang.webp',
       placeholderColor: AppColors.placeholderSage,
     ),
     Product(
@@ -32,6 +33,7 @@ abstract final class SampleProducts {
       updatedAt: '7 Des 2026, 09:15 WIB',
       description:
           'Bolu pisang raja asli yang lembut, harum, dan manis pas. Dipanggang segar setiap pagi, cocok untuk teman minum teh sore maupun hantaran keluarga.',
+      imageAsset: 'assets/images/products/bolu-pisang-raja-lembut.webp',
       placeholderColor: AppColors.placeholderCream,
     ),
     Product(
@@ -47,6 +49,7 @@ abstract final class SampleProducts {
       updatedAt: '7 Des 2026, 10:00 WIB',
       description:
           'Perpaduan espresso biji kopi pilihan Sumatera Barat, susu segar creamy, dan gula aren organik asli dalam kemasan botol 250 ml siap minum.',
+      imageAsset: 'assets/images/products/kopi-susu-gula-aren-minang.webp',
       placeholderColor: AppColors.placeholderSage,
     ),
     Product(
@@ -62,6 +65,7 @@ abstract final class SampleProducts {
       updatedAt: '7 Des 2026, 11:00 WIB',
       description:
           'Keripik singkong iris tipis renyah berbalut bumbu cabai merah balado khas Minang kemasan 200 gram. Gurih, pedas manis, dan cocok untuk oleh-oleh.',
+      imageAsset: 'assets/images/products/keripik-sanjai-balado-crisp.webp',
       placeholderColor: AppColors.placeholderMist,
     ),
   ];
