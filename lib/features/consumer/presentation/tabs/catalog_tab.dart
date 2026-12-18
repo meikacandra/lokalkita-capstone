@@ -1,23 +1,32 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/routes/app_routes.dart';
+import '../../../../core/services/app_services.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../catalog/data/sample_products.dart';
+import '../../../catalog/models/discovery_models.dart';
 import '../../../catalog/models/product.dart';
 import '../../../catalog/state/catalog_filter_controller.dart';
 import '../../../catalog/widgets/product_card.dart';
 
 /// Tab Katalog dengan pencarian, filter kecamatan & kategori, tombol Reset,
-/// dan grid produk dua kolom.
+/// dan grid produk dua kolom (mendukung Demo Mode lokal dan Online Mode API).
 class CatalogTab extends StatefulWidget {
   const CatalogTab({
     super.key,
     this.products = SampleProducts.items,
     this.filterController,
+    this.pageLimit = 20,
+    this.searchDebounce = const Duration(milliseconds: 350),
   });
 
   final List<Product> products;
   final CatalogFilterController? filterController;
+  final int pageLimit;
+  final Duration searchDebounce;
 
   @override
   State<CatalogTab> createState() => _CatalogTabState();
@@ -27,8 +36,32 @@ class _CatalogTabState extends State<CatalogTab> {
   final TextEditingController _searchController = TextEditingController();
   CatalogFilterController? _ownedController;
 
+  Timer? _debounceTimer;
+  int _requestSeq = 0;
+
+  bool _isLoading = false;
+  bool _isLoadingMore = false;
+  String? _errorMessage;
+  List<Product> _remoteProducts = const <Product>[];
+  PaginationMeta _paginationMeta = const PaginationMeta(
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 0,
+  );
+  List<CategorySummary> _remoteCategories = const <CategorySummary>[];
+  List<DistrictSummary> _remoteDistricts = const <DistrictSummary>[];
+
+  String _lastRequestedQuery = '';
+  String? _lastRequestedDistrict;
+  String? _lastRequestedCategoryId;
+
   CatalogFilterController get _controller =>
       widget.filterController ?? _ownedController!;
+
+  bool get _isOnline =>
+      AppServices.instance.isOnline &&
+      AppServices.instance.discoveryRepository != null;
 
   @override
   void initState() {
@@ -38,6 +71,10 @@ class _CatalogTabState extends State<CatalogTab> {
     }
     _searchController.text = _controller.query;
     _controller.addListener(_onFilterChanged);
+    if (_isOnline) {
+      _loadFilterMetadata();
+      _fetchProducts(page: 1, append: false);
+    }
   }
 
   @override
@@ -56,6 +93,7 @@ class _CatalogTabState extends State<CatalogTab> {
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     _controller.removeListener(_onFilterChanged);
     _ownedController?.dispose();
     _searchController.dispose();
@@ -64,9 +102,194 @@ class _CatalogTabState extends State<CatalogTab> {
 
   void _onFilterChanged() {
     _syncSearchText();
-    if (mounted) {
-      setState(() {});
+    if (!_isOnline) {
+      if (mounted) {
+        setState(() {});
+      }
+      return;
     }
+
+    final currentQuery = _controller.query.trim();
+    final currentDistrict = _controller.district;
+    final currentCategoryId = _resolveSelectedCategoryId();
+
+    final queryChanged = currentQuery != _lastRequestedQuery;
+    final filterChanged = currentDistrict != _lastRequestedDistrict ||
+        currentCategoryId != _lastRequestedCategoryId;
+
+    if (!queryChanged && !filterChanged) {
+      if (mounted) {
+        setState(() {});
+      }
+      return;
+    }
+
+    _debounceTimer?.cancel();
+    if (filterChanged) {
+      _fetchProducts(page: 1, append: false);
+    } else {
+      _debounceTimer = Timer(widget.searchDebounce, () {
+        if (mounted) {
+          _fetchProducts(page: 1, append: false);
+        }
+      });
+      if (mounted) {
+        setState(() {});
+      }
+    }
+  }
+
+  String? _resolveSelectedCategoryId() {
+    if (_controller.categoryId != null &&
+        _controller.categoryId!.trim().isNotEmpty) {
+      return _controller.categoryId!.trim();
+    }
+    final selectedName = _controller.category;
+    if (selectedName == null) {
+      return null;
+    }
+    for (final cat in _remoteCategories) {
+      if (cat.name == selectedName) {
+        return cat.id;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _loadFilterMetadata() async {
+    final repo = AppServices.instance.discoveryRepository;
+    if (repo == null) {
+      return;
+    }
+    try {
+      final results = await Future.wait<dynamic>([
+        repo.getCategories(),
+        repo.getDistricts(onlyWithProducts: false),
+      ]);
+      if (!mounted) {
+        return;
+      }
+      final cats = results[0] as List<CategorySummary>;
+      final dists = results[1] as List<DistrictSummary>;
+      final hadPendingCategoryName =
+          _controller.category != null && _controller.categoryId == null;
+      setState(() {
+        _remoteCategories = cats;
+        _remoteDistricts = dists;
+      });
+      if (hadPendingCategoryName) {
+        final resolvedId = _resolveSelectedCategoryId();
+        if (resolvedId != null) {
+          _fetchProducts(page: 1, append: false);
+        }
+      }
+    } catch (_) {
+      // Metadata filter akan dicoba ulang saat refresh.
+    }
+  }
+
+  Future<void> _fetchProducts({
+    required int page,
+    required bool append,
+  }) async {
+    final repo = AppServices.instance.discoveryRepository;
+    if (repo == null) {
+      return;
+    }
+
+    final query = _controller.query.trim();
+    final district = _controller.district;
+    final categoryId = _resolveSelectedCategoryId();
+
+    _lastRequestedQuery = query;
+    _lastRequestedDistrict = district;
+    _lastRequestedCategoryId = categoryId;
+
+    final seq = ++_requestSeq;
+    setState(() {
+      if (append) {
+        _isLoadingMore = true;
+      } else {
+        _isLoading = true;
+        _errorMessage = null;
+      }
+    });
+
+    try {
+      final result = await repo.getProducts(
+        search: query.isEmpty ? null : query,
+        district: district,
+        categoryId: categoryId,
+        page: page,
+        limit: widget.pageLimit,
+      );
+      if (!mounted || seq != _requestSeq) {
+        return;
+      }
+
+      List<Product> nextList;
+      if (append) {
+        final seen = _remoteProducts.map((p) => p.id).toSet();
+        nextList = <Product>[
+          ..._remoteProducts,
+          for (final item in result.items)
+            if (seen.add(item.id)) item,
+        ];
+      } else {
+        nextList = result.items;
+      }
+
+      setState(() {
+        _remoteProducts = nextList;
+        _paginationMeta = result.meta;
+        _isLoading = false;
+        _isLoadingMore = false;
+        _errorMessage = null;
+      });
+    } on ApiException catch (err) {
+      if (!mounted || seq != _requestSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _isLoadingMore = false;
+        if (!append) {
+          _errorMessage = err.message;
+        }
+      });
+      if (append && mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(err.message),
+              backgroundColor: AppColors.error,
+            ),
+          );
+      }
+    } catch (_) {
+      if (!mounted || seq != _requestSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _isLoadingMore = false;
+        if (!append) {
+          _errorMessage =
+              'Gagal memuat katalog produk. Periksa koneksi Anda dan coba lagi.';
+        }
+      });
+    }
+  }
+
+  Future<void> _handleRefresh() async {
+    if (!_isOnline) {
+      return;
+    }
+    if (_remoteCategories.isEmpty || _remoteDistricts.isEmpty) {
+      await _loadFilterMetadata();
+    }
+    await _fetchProducts(page: 1, append: false);
   }
 
   void _syncSearchText() {
@@ -79,6 +302,15 @@ class _CatalogTabState extends State<CatalogTab> {
   }
 
   List<String> get _districtOptions {
+    if (_isOnline) {
+      final values = _remoteDistricts.map((d) => d.name).toList();
+      final selected = _controller.district;
+      if (selected != null && !values.contains(selected)) {
+        values.add(selected);
+        values.sort();
+      }
+      return values;
+    }
     final values = widget.products.map((item) => item.district).toSet();
     final selected = _controller.district;
     if (selected != null) {
@@ -88,6 +320,14 @@ class _CatalogTabState extends State<CatalogTab> {
   }
 
   List<String> get _categoryOptions {
+    if (_isOnline) {
+      final values = _remoteCategories.map((c) => c.name).toList();
+      final selected = _controller.category;
+      if (selected != null && !values.contains(selected)) {
+        values.add(selected);
+      }
+      return values;
+    }
     final values = widget.products.map((item) => item.category).toSet();
     final selected = _controller.category;
     if (selected != null) {
@@ -96,7 +336,11 @@ class _CatalogTabState extends State<CatalogTab> {
     return values.toList()..sort();
   }
 
-  List<Product> get _filteredProducts {
+  List<Product> get _visibleProducts {
+    if (_isOnline) {
+      return _remoteProducts;
+    }
+
     final normalizedQuery = _controller.query.trim().toLowerCase();
     final selectedDistrict = _controller.district;
     final selectedCategory = _controller.category;
@@ -114,9 +358,31 @@ class _CatalogTabState extends State<CatalogTab> {
     }).toList();
   }
 
+  void _handleCategorySelected(String? categoryName) {
+    if (categoryName == null) {
+      _controller.setCategory(null, categoryId: null);
+      return;
+    }
+    String? matchedId;
+    if (_isOnline) {
+      for (final cat in _remoteCategories) {
+        if (cat.name == categoryName) {
+          matchedId = cat.id;
+          break;
+        }
+      }
+    }
+    _controller.setCategory(categoryName, categoryId: matchedId);
+  }
+
   void _handleReset() {
     FocusScope.of(context).unfocus();
+    _debounceTimer?.cancel();
+    final wasActive = _controller.hasActiveFilters || _controller.query.isNotEmpty;
     _controller.reset();
+    if (_isOnline && !wasActive) {
+      _fetchProducts(page: 1, append: false);
+    }
   }
 
   void _openProductDetail(String productId) {
@@ -130,11 +396,11 @@ class _CatalogTabState extends State<CatalogTab> {
 
   @override
   Widget build(BuildContext context) {
-    final filteredProducts = _filteredProducts;
+    final visibleProducts = _visibleProducts;
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final cardExtent = 258 * textScale.clamp(1.0, 1.35);
 
-    return CustomScrollView(
+    final scrollView = CustomScrollView(
       key: const Key('catalog_scroll_view'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       physics: const AlwaysScrollableScrollPhysics(),
@@ -162,16 +428,38 @@ class _CatalogTabState extends State<CatalogTab> {
             ),
           ),
         ),
-        if (filteredProducts.isEmpty)
+        if (_isOnline && _isLoading && visibleProducts.isEmpty)
+          const SliverPadding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            sliver: SliverToBoxAdapter(
+              child: Center(
+                child: CircularProgressIndicator(
+                  key: Key('catalog_loading_indicator'),
+                  color: AppColors.brandGreen,
+                ),
+              ),
+            ),
+          )
+        else if (_isOnline && _errorMessage != null && visibleProducts.isEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            sliver: SliverToBoxAdapter(
+              child: _CatalogErrorState(
+                message: _errorMessage!,
+                onRetry: () => _fetchProducts(page: 1, append: false),
+              ),
+            ),
+          )
+        else if (visibleProducts.isEmpty)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             sliver: SliverToBoxAdapter(
               child: _EmptyCatalogState(onReset: _handleReset),
             ),
           )
-        else
+        else ...[
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
             sliver: SliverGrid(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
@@ -181,19 +469,66 @@ class _CatalogTabState extends State<CatalogTab> {
               ),
               delegate: SliverChildBuilderDelegate(
                 (context, index) {
-                  final product = filteredProducts[index];
+                  final product = visibleProducts[index];
                   return ProductCard(
                     key: Key('product_card_${product.id}'),
                     product: product,
                     onTap: () => _openProductDetail(product.id),
                   );
                 },
-                childCount: filteredProducts.length,
+                childCount: visibleProducts.length,
               ),
             ),
           ),
+          if (_isOnline && _paginationMeta.hasNextPage)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              sliver: SliverToBoxAdapter(
+                child: OutlinedButton(
+                  key: const Key('catalog_load_more_button'),
+                  onPressed: _isLoadingMore
+                      ? null
+                      : () => _fetchProducts(
+                            page: _paginationMeta.page + 1,
+                            append: true,
+                          ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.brandGreen,
+                    side: const BorderSide(
+                      color: AppColors.brandGreen,
+                      width: 1.2,
+                    ),
+                    minimumSize: const Size(double.infinity, 44),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: _isLoadingMore
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.brandGreen,
+                          ),
+                        )
+                      : const Text('Muat Lebih Banyak'),
+                ),
+              ),
+            ),
+        ],
       ],
     );
+
+    if (_isOnline) {
+      return RefreshIndicator(
+        color: AppColors.brandGreen,
+        onRefresh: _handleRefresh,
+        child: scrollView,
+      );
+    }
+
+    return scrollView;
   }
 
   Widget _buildSearchField() {
@@ -202,6 +537,12 @@ class _CatalogTabState extends State<CatalogTab> {
       controller: _searchController,
       textInputAction: TextInputAction.search,
       onChanged: _controller.setQuery,
+      onSubmitted: (_) {
+        if (_isOnline) {
+          _debounceTimer?.cancel();
+          _fetchProducts(page: 1, append: false);
+        }
+      },
       style: const TextStyle(
         color: AppColors.textPrimary,
         fontSize: 14,
@@ -224,7 +565,13 @@ class _CatalogTabState extends State<CatalogTab> {
             ? IconButton(
                 key: const Key('catalog_search_clear_button'),
                 tooltip: 'Hapus pencarian',
-                onPressed: () => _controller.setQuery(''),
+                onPressed: () {
+                  _debounceTimer?.cancel();
+                  _controller.setQuery('');
+                  if (_isOnline) {
+                    _fetchProducts(page: 1, append: false);
+                  }
+                },
                 icon: const Icon(
                   Icons.close_rounded,
                   size: 18,
@@ -254,7 +601,7 @@ class _CatalogTabState extends State<CatalogTab> {
       allLabel: 'Semua Kategori',
       value: _controller.category,
       options: _categoryOptions,
-      onChanged: _controller.setCategory,
+      onChanged: _handleCategorySelected,
     );
 
     final resetButton = _ResetFilterButton(
@@ -297,6 +644,55 @@ class _CatalogTabState extends State<CatalogTab> {
           ],
         );
       },
+    );
+  }
+}
+
+class _CatalogErrorState extends StatelessWidget {
+  const _CatalogErrorState({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.cardBorder, width: 1),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.cloud_off_rounded, size: 32, color: AppColors.error),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13.5,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton(
+            key: const Key('catalog_retry_button'),
+            onPressed: onRetry,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.brandGreen,
+              side: const BorderSide(color: AppColors.brandGreen, width: 1.2),
+            ),
+            child: const Text('Coba Lagi'),
+          ),
+        ],
+      ),
     );
   }
 }

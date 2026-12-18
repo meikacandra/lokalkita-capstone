@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../models/product.dart';
+import 'product_image_box.dart';
 
 /// Kartu produk UMKM yang dapat dipakai ulang pada grid Katalog maupun Profil UMKM.
 class ProductCard extends StatelessWidget {
@@ -20,7 +21,7 @@ class ProductCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isOutOfStock = product.stockStatus == ProductStockStatus.outOfStock;
+    final isUnavailable = !product.stockStatus.isOrderable;
 
     return Container(
       decoration: BoxDecoration(
@@ -84,7 +85,7 @@ class ProductCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: isOutOfStock
+                          color: isUnavailable
                               ? AppColors.stockEmptyText
                               : AppColors.brandGreen,
                           fontSize: 14.5,
@@ -96,8 +97,8 @@ class ProductCard extends StatelessWidget {
                       const SizedBox(width: 6),
                       _QuickAddButton(
                         buttonKey: Key('product_card_add_${product.id}'),
-                        enabled: !isOutOfStock,
-                        onPressed: isOutOfStock ? null : onAddToCart,
+                        enabled: !isUnavailable,
+                        onPressed: isUnavailable ? null : onAddToCart,
                       ),
                     ],
                   ],
@@ -157,49 +158,14 @@ class _ProductPhoto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final imageAsset = product.imageAsset;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        height: 100,
-        width: double.infinity,
-        color: product.placeholderColor,
-        child: imageAsset != null
-            ? Image.asset(
-                imageAsset,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const _PhotoPlaceholderContent(),
-              )
-            : const _PhotoPlaceholderContent(),
-      ),
-    );
-  }
-}
-
-class _PhotoPlaceholderContent extends StatelessWidget {
-  const _PhotoPlaceholderContent();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(
-          Icons.image_outlined,
-          size: 24,
-          color: AppColors.iconMuted,
-        ),
-        SizedBox(height: 4),
-        Text(
-          'Foto Produk',
-          style: TextStyle(
-            color: AppColors.textSecondary,
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
+    return ProductImageBox(
+      height: 100,
+      borderRadius: 12,
+      placeholderColor: product.placeholderColor,
+      imageUrl: product.imageUrl,
+      imageAsset: product.imageAsset,
+      iconSize: 24,
+      labelFontSize: 11,
     );
   }
 }
@@ -220,7 +186,11 @@ class _StockStatusBadge extends StatelessWidget {
           AppColors.stockLimitedBg,
           AppColors.stockLimitedText,
         ),
-      ProductStockStatus.outOfStock => (
+      ProductStockStatus.preOrder => (
+          AppColors.stockPreOrderBg,
+          AppColors.stockPreOrderText,
+        ),
+      ProductStockStatus.outOfStock || ProductStockStatus.unknown => (
           AppColors.stockEmptyBg,
           AppColors.stockEmptyText,
         ),

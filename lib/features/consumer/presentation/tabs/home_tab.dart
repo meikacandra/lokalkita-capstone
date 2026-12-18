@@ -1,25 +1,38 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/routes/app_routes.dart';
+import '../../../../core/services/app_services.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../cart/state/cart_store.dart';
 import '../../../catalog/data/sample_products.dart';
+import '../../../catalog/models/discovery_models.dart';
 import '../../../catalog/models/product.dart';
 import '../../../catalog/widgets/product_card.dart';
 
+typedef HomeCategorySelectionCallback = void Function(
+  String category, {
+  String? categoryId,
+});
+
 class _HomeCategoryItem {
   const _HomeCategoryItem({
+    this.id,
     required this.label,
     required this.icon,
     this.highlighted = false,
   });
 
+  final String? id;
   final String label;
   final IconData icon;
   final bool highlighted;
 }
 
 /// Tab Beranda (Customer Mobile / 03 · Beranda).
+///
+/// Demo Mode menggunakan data contoh lokal; Online Mode mengambil data
+/// deterministik dari `GET /api/v1/home`.
 class HomeTab extends StatefulWidget {
   const HomeTab({
     super.key,
@@ -32,7 +45,7 @@ class HomeTab extends StatefulWidget {
 
   final VoidCallback onOpenCatalog;
   final ValueChanged<String> onSearchSubmitted;
-  final ValueChanged<String> onCategorySelected;
+  final HomeCategorySelectionCallback onCategorySelected;
   final ValueChanged<String> onDistrictSelected;
   final List<Product> products;
 
@@ -41,7 +54,7 @@ class HomeTab extends StatefulWidget {
 }
 
 class _HomeTabState extends State<HomeTab> {
-  static const List<_HomeCategoryItem> _categories = <_HomeCategoryItem>[
+  static const List<_HomeCategoryItem> _demoCategories = <_HomeCategoryItem>[
     _HomeCategoryItem(
       label: 'Makanan',
       icon: Icons.restaurant_outlined,
@@ -67,10 +80,111 @@ class _HomeTabState extends State<HomeTab> {
 
   final TextEditingController _searchController = TextEditingController();
 
+  bool _isLoading = false;
+  String? _errorMessage;
+  HomeData? _homeData;
+  int _loadSeq = 0;
+
+  bool get _isOnline =>
+      AppServices.instance.isOnline &&
+      AppServices.instance.discoveryRepository != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isOnline) {
+      _loadHomeData();
+    }
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadHomeData() async {
+    final repo = AppServices.instance.discoveryRepository;
+    if (repo == null) {
+      return;
+    }
+
+    final seq = ++_loadSeq;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final data = await repo.getHome(featuredLimit: 6);
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _homeData = data;
+        _isLoading = false;
+        _errorMessage = null;
+      });
+    } on ApiException catch (err) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _errorMessage = err.message;
+      });
+    } catch (_) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Gagal memuat Beranda. Periksa koneksi Anda dan coba lagi.';
+      });
+    }
+  }
+
+  static IconData _iconForCategory(String name) {
+    final lower = name.toLowerCase();
+    if (lower.contains('makanan')) {
+      return Icons.restaurant_outlined;
+    }
+    if (lower.contains('kue') || lower.contains('roti')) {
+      return Icons.cake_outlined;
+    }
+    if (lower.contains('minuman') || lower.contains('kopi')) {
+      return Icons.local_cafe_outlined;
+    }
+    if (lower.contains('oleh')) {
+      return Icons.card_giftcard_outlined;
+    }
+    if (lower.contains('kerajinan') || lower.contains('kriya')) {
+      return Icons.shopping_bag_outlined;
+    }
+    return Icons.category_outlined;
+  }
+
+  List<_HomeCategoryItem> get _activeCategories {
+    if (!_isOnline) {
+      return _demoCategories;
+    }
+    final categories = _homeData?.categories ?? const <CategorySummary>[];
+    return [
+      for (var i = 0; i < categories.length; i++)
+        _HomeCategoryItem(
+          id: categories[i].id,
+          label: categories[i].name,
+          icon: _iconForCategory(categories[i].name),
+          highlighted: i == 0,
+        ),
+    ];
+  }
+
+  List<Product> get _activeProducts {
+    if (!_isOnline) {
+      return widget.products;
+    }
+    return _homeData?.featuredProducts ?? const <Product>[];
   }
 
   void _submitSearch([String? rawValue]) {
@@ -88,12 +202,12 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
-  void _openFeaturedMerchant() {
+  void _openMerchantProfile(String merchantId) {
     FocusScope.of(context).unfocus();
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     Navigator.of(context).pushNamed(
       AppRoutes.merchantProfile,
-      arguments: 'umkm-dapur-uni-rani',
+      arguments: merchantId,
     );
   }
 
@@ -125,8 +239,10 @@ class _HomeTabState extends State<HomeTab> {
   Widget build(BuildContext context) {
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final cardExtent = 266 * textScale.clamp(1.0, 1.35);
+    final categories = _activeCategories;
+    final products = _activeProducts;
 
-    return CustomScrollView(
+    final scrollView = CustomScrollView(
       key: const Key('home_scroll_view'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       physics: const AlwaysScrollableScrollPhysics(),
@@ -142,70 +258,243 @@ class _HomeTabState extends State<HomeTab> {
                   onSearchChanged: () => setState(() {}),
                   onSearchSubmitted: _submitSearch,
                 ),
-                const SizedBox(height: 14),
-                _HighlightsRow(
-                  onDistrictTap: () => widget.onDistrictSelected('Pauh'),
-                  onMerchantTap: _openFeaturedMerchant,
-                ),
-                const SizedBox(height: 18),
-                _SectionHeader(
-                  title: 'Kategori',
-                  actionLabel: 'Lihat semua',
-                  actionKey: const Key('home_see_all_categories_button'),
-                  onActionTap: widget.onOpenCatalog,
-                ),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < _categories.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 8),
-                        _CategoryTile(
-                          item: _categories[i],
-                          onTap: () =>
-                              widget.onCategorySelected(_categories[i].label),
-                        ),
-                      ],
-                    ],
+                if (_isOnline && _isLoading && _homeData == null) ...[
+                  const SizedBox(height: 28),
+                  const Center(
+                    child: CircularProgressIndicator(
+                      key: Key('home_loading_indicator'),
+                      color: AppColors.brandGreen,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 18),
-                _SectionHeader(
-                  title: 'Produk UMKM Pilihan',
-                  actionLabel: 'Buka Katalog',
-                  actionKey: const Key('home_open_catalog_button'),
-                  onActionTap: widget.onOpenCatalog,
-                ),
+                ] else if (_isOnline &&
+                    _errorMessage != null &&
+                    _homeData == null) ...[
+                  const SizedBox(height: 18),
+                  _HomeErrorCard(
+                    message: _errorMessage!,
+                    onRetry: _loadHomeData,
+                  ),
+                ] else ...[
+                  if (_buildHighlightsSection() case final highlights?) ...[
+                    const SizedBox(height: 14),
+                    highlights,
+                  ],
+                  if (categories.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    _SectionHeader(
+                      title: 'Kategori',
+                      actionLabel: 'Lihat semua',
+                      actionKey: const Key('home_see_all_categories_button'),
+                      onActionTap: widget.onOpenCatalog,
+                    ),
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < categories.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            _CategoryTile(
+                              item: categories[i],
+                              onTap: () => widget.onCategorySelected(
+                                categories[i].label,
+                                categoryId: categories[i].id,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  _SectionHeader(
+                    title: 'Produk UMKM Pilihan',
+                    actionLabel: 'Buka Katalog',
+                    actionKey: const Key('home_open_catalog_button'),
+                    onActionTap: widget.onOpenCatalog,
+                  ),
+                ],
               ],
             ),
           ),
         ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
-          sliver: SliverGrid(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              mainAxisExtent: cardExtent,
+        if (!(_isOnline && _isLoading && _homeData == null) &&
+            !(_isOnline && _errorMessage != null && _homeData == null))
+          if (products.isEmpty)
+            const SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
+              sliver: SliverToBoxAdapter(
+                child: _HomeEmptyProductsCard(),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  mainAxisExtent: cardExtent,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final product = products[index];
+                    return ProductCard(
+                      key: Key('home_product_card_${product.id}'),
+                      product: product,
+                      showAddButton: true,
+                      onTap: () => _openProductDetail(product),
+                      onAddToCart: () => _handleQuickAdd(product),
+                    );
+                  },
+                  childCount: products.length,
+                ),
+              ),
             ),
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                final product = widget.products[index];
-                return ProductCard(
-                  key: Key('home_product_card_${product.id}'),
-                  product: product,
-                  showAddButton: true,
-                  onTap: () => _openProductDetail(product),
-                  onAddToCart: () => _handleQuickAdd(product),
-                );
-              },
-              childCount: widget.products.length,
+      ],
+    );
+
+    if (_isOnline) {
+      return RefreshIndicator(
+        color: AppColors.brandGreen,
+        onRefresh: _loadHomeData,
+        child: scrollView,
+      );
+    }
+
+    return scrollView;
+  }
+
+  Widget? _buildHighlightsSection() {
+    if (!_isOnline) {
+      return _HighlightsRow(
+        districtTitle: 'Kecamatan Pauh',
+        districtSubtitle: 'Lihat produk UMKM sekitar Unand',
+        onDistrictTap: () => widget.onDistrictSelected('Pauh'),
+        merchantTitle: 'Dapur Uni Rani',
+        merchantSubtitle: 'Lihat cerita & katalog usaha',
+        onMerchantTap: () => _openMerchantProfile('umkm-dapur-uni-rani'),
+      );
+    }
+
+    final featuredDistrict = _homeData?.featuredDistrict;
+    final featuredMerchant = _homeData?.featuredMerchant;
+    if (featuredDistrict == null && featuredMerchant == null) {
+      return null;
+    }
+
+    return _HighlightsRow(
+      districtTitle: featuredDistrict != null
+          ? 'Kecamatan ${featuredDistrict.name}'
+          : null,
+      districtSubtitle: featuredDistrict != null
+          ? '${featuredDistrict.activeProductCount} produk · ${featuredDistrict.activeMerchantCount} UMKM aktif'
+          : null,
+      onDistrictTap: featuredDistrict != null
+          ? () => widget.onDistrictSelected(featuredDistrict.name)
+          : null,
+      merchantTitle: featuredMerchant?.name,
+      merchantSubtitle: featuredMerchant != null
+          ? 'Kec. ${featuredMerchant.district} · ${featuredMerchant.activeProductCount} produk'
+          : null,
+      onMerchantTap: featuredMerchant != null
+          ? () => _openMerchantProfile(featuredMerchant.id)
+          : null,
+    );
+  }
+}
+
+class _HomeErrorCard extends StatelessWidget {
+  const _HomeErrorCard({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.cardBorder, width: 1),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.cloud_off_rounded, size: 32, color: AppColors.error),
+          const SizedBox(height: 10),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13.5,
+              height: 1.4,
             ),
           ),
-        ),
-      ],
+          const SizedBox(height: 14),
+          OutlinedButton(
+            key: const Key('home_retry_button'),
+            onPressed: onRetry,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.brandGreen,
+              side: const BorderSide(color: AppColors.brandGreen, width: 1.2),
+            ),
+            child: const Text('Coba Lagi'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeEmptyProductsCard extends StatelessWidget {
+  const _HomeEmptyProductsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.cardBorder, width: 1),
+      ),
+      child: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.storefront_outlined,
+            size: 28,
+            color: AppColors.brandGreen,
+          ),
+          SizedBox(height: 10),
+          Text(
+            'Belum ada produk UMKM tersedia',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          SizedBox(height: 4),
+          Text(
+            'Produk UMKM Kota Padang yang aktif akan muncul di sini.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -355,12 +644,20 @@ class _HeroSection extends StatelessWidget {
 
 class _HighlightsRow extends StatelessWidget {
   const _HighlightsRow({
-    required this.onDistrictTap,
-    required this.onMerchantTap,
+    this.districtTitle,
+    this.districtSubtitle,
+    this.onDistrictTap,
+    this.merchantTitle,
+    this.merchantSubtitle,
+    this.onMerchantTap,
   });
 
-  final VoidCallback onDistrictTap;
-  final VoidCallback onMerchantTap;
+  final String? districtTitle;
+  final String? districtSubtitle;
+  final VoidCallback? onDistrictTap;
+  final String? merchantTitle;
+  final String? merchantSubtitle;
+  final VoidCallback? onMerchantTap;
 
   @override
   Widget build(BuildContext context) {
@@ -368,115 +665,55 @@ class _HighlightsRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Material(
-              color: AppColors.darkCardSurface,
-              borderRadius: BorderRadius.circular(16),
-              child: InkWell(
-                key: const Key('home_popular_district_card'),
-                onTap: onDistrictTap,
-                borderRadius: BorderRadius.circular(16),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Wilayah Populer',
-                              style: TextStyle(
-                                color: Color(0xFFCBD5E1),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            Icons.location_on_outlined,
-                            size: 16,
-                            color: AppColors.brandGreenBright,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Kecamatan Pauh',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Lihat produk UMKM sekitar Unand',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.72),
-                          fontSize: 11.5,
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.cardBackground,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.cardBorder, width: 1),
-              ),
+          if (districtTitle != null)
+            Expanded(
               child: Material(
-                color: Colors.transparent,
+                color: AppColors.darkCardSurface,
                 borderRadius: BorderRadius.circular(16),
                 child: InkWell(
-                  key: const Key('home_featured_merchant_card'),
-                  onTap: onMerchantTap,
+                  key: const Key('home_popular_district_card'),
+                  onTap: onDistrictTap,
                   borderRadius: BorderRadius.circular(16),
-                  child: const Padding(
-                    padding: EdgeInsets.all(14),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        const Row(
                           children: [
                             Expanded(
                               child: Text(
-                                'Profil UMKM',
+                                'Wilayah Populer',
                                 style: TextStyle(
-                                  color: AppColors.brandGreen,
+                                  color: Color(0xFFCBD5E1),
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
                             Icon(
-                              Icons.storefront_outlined,
+                              Icons.location_on_outlined,
                               size: 16,
-                              color: AppColors.brandGreen,
+                              color: AppColors.brandGreenBright,
                             ),
                           ],
                         ),
-                        SizedBox(height: 8),
+                        const SizedBox(height: 8),
                         Text(
-                          'Dapur Uni Rani',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
+                          districtTitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        SizedBox(height: 4),
+                        const SizedBox(height: 4),
                         Text(
-                          'Lihat cerita & katalog usaha',
+                          districtSubtitle ?? '',
                           style: TextStyle(
-                            color: AppColors.textSecondary,
+                            color: Colors.white.withValues(alpha: 0.72),
                             fontSize: 11.5,
                             height: 1.35,
                           ),
@@ -487,7 +724,74 @@ class _HighlightsRow extends StatelessWidget {
                 ),
               ),
             ),
-          ),
+          if (districtTitle != null && merchantTitle != null)
+            const SizedBox(width: 12),
+          if (merchantTitle != null)
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppColors.cardBackground,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.cardBorder, width: 1),
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    key: const Key('home_featured_merchant_card'),
+                    onTap: onMerchantTap,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Profil UMKM',
+                                  style: TextStyle(
+                                    color: AppColors.brandGreen,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.storefront_outlined,
+                                size: 16,
+                                color: AppColors.brandGreen,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            merchantTitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            merchantSubtitle ?? '',
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 11.5,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -557,8 +861,9 @@ class _CategoryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final backgroundColor =
-        item.highlighted ? AppColors.bannerBackground : AppColors.cardBackground;
+    final backgroundColor = item.highlighted
+        ? AppColors.bannerBackground
+        : AppColors.cardBackground;
     final borderColor =
         item.highlighted ? AppColors.bannerAccentRing : AppColors.cardBorder;
     final foregroundColor =

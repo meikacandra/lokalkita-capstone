@@ -8,6 +8,8 @@ class MerchantContact {
     required this.address,
     required this.story,
     required this.whatsappNumber,
+    this.logoUrl,
+    this.activeProductCount,
   });
 
   final String id;
@@ -19,6 +21,51 @@ class MerchantContact {
 
   /// Nomor WhatsApp dalam format internasional tanpa tanda '+' (mis. 62812...).
   final String whatsappNumber;
+  final String? logoUrl;
+  final int? activeProductCount;
+
+  factory MerchantContact.fromApiJson(Map<String, dynamic> json) {
+    String requireStr(String key) {
+      final val = json[key];
+      if (val is! String || val.trim().isEmpty) {
+        throw FormatException('Field "$key" tidak valid pada profil UMKM.');
+      }
+      return val.trim();
+    }
+
+    final name = requireStr('name');
+    final rawInitials = (json['initials'] as String? ?? '').trim();
+    final rawLogo = json['logoUrl'];
+    final rawCount = json['activeProductCount'];
+
+    return MerchantContact(
+      id: requireStr('id'),
+      name: name,
+      initials: rawInitials.isNotEmpty ? rawInitials : _deriveInitials(name),
+      district: requireStr('district'),
+      address: requireStr('address'),
+      story: requireStr('story'),
+      whatsappNumber: (json['whatsappNumber'] as String? ?? '').trim(),
+      logoUrl: rawLogo is String && rawLogo.trim().isNotEmpty
+          ? rawLogo.trim()
+          : null,
+      activeProductCount: rawCount is int
+          ? rawCount
+          : (rawCount is num ? rawCount.toInt() : null),
+    );
+  }
+
+  static String _deriveInitials(String name) {
+    final words =
+        name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.length >= 2) {
+      return '${words[0][0]}${words[1][0]}'.toUpperCase();
+    }
+    if (words.length == 1) {
+      return words[0].substring(0, words[0].length >= 2 ? 2 : 1).toUpperCase();
+    }
+    return 'UM';
+  }
 
   /// Format tampilan nomor WhatsApp yang mudah dibaca.
   String get formattedWhatsapp {

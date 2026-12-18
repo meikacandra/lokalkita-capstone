@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/routes/app_routes.dart';
+import '../../../core/services/app_services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/consumer_app_header.dart';
@@ -84,8 +85,11 @@ class _ConsumerMainScreenState extends State<ConsumerMainScreen> {
     _selectTab(_catalogTabIndex);
   }
 
-  void _openCatalogWithCategory(String category) {
-    _catalogFilterController.applyPreset(category: category);
+  void _openCatalogWithCategory(String category, {String? categoryId}) {
+    _catalogFilterController.applyPreset(
+      category: category,
+      categoryId: categoryId,
+    );
     _selectTab(_catalogTabIndex);
   }
 
@@ -99,8 +103,12 @@ class _ConsumerMainScreenState extends State<ConsumerMainScreen> {
     _selectTab(_catalogTabIndex);
   }
 
-  void _handleLogout() {
+  Future<void> _handleLogout() async {
+    await AppServices.instance.sessionController?.logout();
     DemoSession.clear();
+    if (!mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     Navigator.of(context).pushNamedAndRemoveUntil(
       AppRoutes.login,
@@ -126,7 +134,11 @@ class _ConsumerMainScreenState extends State<ConsumerMainScreen> {
                     HomeTab(
                       onOpenCatalog: _openCatalogAll,
                       onSearchSubmitted: _openCatalogWithSearch,
-                      onCategorySelected: _openCatalogWithCategory,
+                      onCategorySelected: (category, {String? categoryId}) =>
+                          _openCatalogWithCategory(
+                        category,
+                        categoryId: categoryId,
+                      ),
                       onDistrictSelected: _openCatalogWithDistrict,
                     ),
                     CatalogTab(

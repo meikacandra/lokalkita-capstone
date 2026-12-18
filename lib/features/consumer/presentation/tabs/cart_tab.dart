@@ -1,18 +1,338 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/network/api_exception.dart';
+import '../../../../core/services/app_services.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../cart/models/cart_validation_models.dart';
+import '../../../cart/services/cart_validation_service.dart';
 import '../../../cart/services/whatsapp_order_launcher.dart';
 import '../../../cart/state/cart_store.dart';
 import '../../../catalog/models/product.dart';
 
 /// Tab Keranjang Belanja yang mengelompokkan item per UMKM.
-class CartTab extends StatelessWidget {
+///
+/// Pada Online Mode, setiap aksi Pesan via WhatsApp wajib melewati validasi
+/// server (`POST /api/v1/cart/validate`) sebelum membuka WhatsApp Click to Chat.
+class CartTab extends StatefulWidget {
   const CartTab({
     super.key,
     required this.onAddProducts,
   });
 
   final VoidCallback onAddProducts;
+
+  @override
+  State<CartTab> createState() => _CartTabState();
+}
+
+class _CartTabState extends State<CartTab> {
+  final Set<String> _validatingMerchantIds = <String>{};
+
+  bool get _isOnline =>
+      AppServices.instance.isOnline &&
+      AppServices.instance.cartValidationService != null;
+
+  Future<void> _handleWhatsAppOrder(MerchantCartGroup group) async {
+    if (!_isOnline) {
+      final result = await WhatsAppOrderLauncher.openOrderDraft(group);
+      if (!mounted || result.isSuccess) {
+        return;
+      }
+      _showSnackBar(
+        result.errorMessage ?? 'Gagal membuka WhatsApp.',
+        backgroundColor: AppColors.error,
+      );
+      return;
+    }
+
+    if (_validatingMerchantIds.contains(group.merchantId)) {
+      return;
+    }
+
+    await _runOnlineValidationFlow(group.merchantId);
+  }
+
+  Future<void> _runOnlineValidationFlow(String merchantId) async {
+    final validator = AppServices.instance.cartValidationService;
+    if (validator == null) {
+      return;
+    }
+
+    setState(() {
+      _validatingMerchantIds.add(merchantId);
+    });
+
+    try {
+      while (mounted) {
+        final currentGroup = CartStore.instance.groupByMerchantId(merchantId);
+        if (currentGroup == null || currentGroup.items.isEmpty) {
+          return;
+        }
+
+        final snapshotBeforeRequest =
+            CartStore.instance.groupSignature(merchantId);
+
+        try {
+          final validated = await validator.validateMerchantGroup(currentGroup);
+          if (!mounted) {
+            return;
+          }
+
+          // Tolak respons validasi basi bila isi keranjang berubah saat request berjalan.
+          if (CartStore.instance.groupSignature(merchantId) !=
+              snapshotBeforeRequest) {
+            _showSnackBar(
+              'Isi keranjang berubah saat validasi berlangsung. Tekan Pesan via WhatsApp kembali.',
+              backgroundColor: AppColors.error,
+            );
+            return;
+          }
+
+          final launchResult =
+              await WhatsAppOrderLauncher.openVerifiedOrderDraft(validated);
+          if (!mounted) {
+            return;
+          }
+          if (!launchResult.isSuccess) {
+            _showSnackBar(
+              launchResult.errorMessage ?? 'Gagal membuka WhatsApp.',
+              backgroundColor: AppColors.error,
+            );
+          }
+          return;
+        } on ApiException catch (err) {
+          if (!mounted) {
+            return;
+          }
+
+          if (err.isPriceChanged) {
+            final conflict =
+                CartValidationService.parsePriceChangedConflict(err);
+            if (conflict == null) {
+              _showSnackBar(err.message, backgroundColor: AppColors.error);
+              return;
+            }
+
+            if (CartStore.instance.groupSignature(merchantId) !=
+                snapshotBeforeRequest) {
+              _showSnackBar(
+                'Isi keranjang berubah saat validasi berlangsung. Tekan Pesan via WhatsApp kembali.',
+                backgroundColor: AppColors.error,
+              );
+              return;
+            }
+
+            setState(() {
+              _validatingMerchantIds.remove(merchantId);
+            });
+
+            final approved = await _showPriceChangedDialog(
+              previousSubtotal: currentGroup.subtotal,
+              conflict: conflict,
+            );
+            if (!mounted || approved != true) {
+              return;
+            }
+
+            // Pastikan keranjang belum dimodifikasi saat dialog terbuka.
+            if (CartStore.instance.groupSignature(merchantId) !=
+                snapshotBeforeRequest) {
+              _showSnackBar(
+                'Isi keranjang berubah. Silakan ulangi pemesanan.',
+                backgroundColor: AppColors.error,
+              );
+              return;
+            }
+
+            setState(() {
+              _validatingMerchantIds.add(merchantId);
+            });
+            CartStore.instance.updateItemPrices(conflict.updatedPricesByProductId);
+            // Lanjutkan iterasi untuk validasi ulang eksplisit dengan harga terbaru.
+            continue;
+          }
+
+          _showSnackBar(
+            _formatValidationErrorMessage(err),
+            backgroundColor: AppColors.error,
+          );
+          return;
+        } catch (_) {
+          if (!mounted) {
+            return;
+          }
+          _showSnackBar(
+            'Gagal memvalidasi keranjang ke server. Periksa koneksi Anda dan coba lagi.',
+            backgroundColor: AppColors.error,
+          );
+          return;
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _validatingMerchantIds.remove(merchantId);
+        });
+      }
+    }
+  }
+
+  String _formatValidationErrorMessage(ApiException err) {
+    final affectedNames = <String>[];
+    for (final detail in err.details) {
+      final name = detail['productName'];
+      if (name is String && name.trim().isNotEmpty) {
+        affectedNames.add(name.trim());
+      }
+    }
+    if (affectedNames.isNotEmpty) {
+      return '${err.message} (${affectedNames.join(', ')})';
+    }
+    return err.message;
+  }
+
+  Future<bool?> _showPriceChangedDialog({
+    required int previousSubtotal,
+    required PriceChangedConflict conflict,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('price_changed_dialog'),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: const Text(
+            'Harga Produk Diperbarui',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  conflict.message,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (final item in conflict.items) ...[
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.inputBackground,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.productName,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Sebelumnya: ${Product.formatRupiah(item.displayedUnitPrice)}',
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        Text(
+                          'Terbaru: ${Product.formatRupiah(item.currentUnitPrice)} (x${item.quantity} = ${Product.formatRupiah(item.updatedLineSubtotal)})',
+                          style: const TextStyle(
+                            color: AppColors.brandGreen,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const Divider(),
+                const SizedBox(height: 8),
+                Text(
+                  'Subtotal sebelumnya: ${Product.formatRupiah(previousSubtotal)}',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Subtotal terbaru: ${Product.formatRupiah(conflict.updatedMerchantSubtotal)}',
+                  style: const TextStyle(
+                    color: AppColors.brandGreen,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('price_changed_cancel_button'),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text(
+                'Batal',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              key: const Key('price_changed_accept_button'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 42),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              child: const Text('Setujui Harga Terbaru'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _showSnackBar(String message, {required Color backgroundColor}) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          backgroundColor: backgroundColor,
+        ),
+      );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +372,7 @@ class CartTab extends StatelessWidget {
                   const SizedBox(height: 10),
                   InkWell(
                     key: const Key('cart_add_product_link'),
-                    onTap: onAddProducts,
+                    onTap: widget.onAddProducts,
                     borderRadius: BorderRadius.circular(8),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
@@ -85,7 +405,13 @@ class CartTab extends StatelessWidget {
                       children: [
                         for (var i = 0; i < groups.length; i++) ...[
                           if (i > 0) const SizedBox(height: 16),
-                          _MerchantCartCard(group: groups[i]),
+                          _MerchantCartCard(
+                            group: groups[i],
+                            isValidating: _validatingMerchantIds
+                                .contains(groups[i].merchantId),
+                            onOrderViaWhatsApp: () =>
+                                _handleWhatsAppOrder(groups[i]),
+                          ),
                         ],
                       ],
                     ),
@@ -155,9 +481,15 @@ class _EmptyCartCard extends StatelessWidget {
 }
 
 class _MerchantCartCard extends StatelessWidget {
-  const _MerchantCartCard({required this.group});
+  const _MerchantCartCard({
+    required this.group,
+    required this.isValidating,
+    required this.onOrderViaWhatsApp,
+  });
 
   final MerchantCartGroup group;
+  final bool isValidating;
+  final VoidCallback onOrderViaWhatsApp;
 
   @override
   Widget build(BuildContext context) {
@@ -271,10 +603,12 @@ class _MerchantCartCard extends StatelessWidget {
           const SizedBox(height: 12),
           ElevatedButton.icon(
             key: Key('cart_whatsapp_button_${group.merchantId}'),
-            onPressed: () => _handleWhatsAppOrder(context, group),
+            onPressed: isValidating ? null : onOrderViaWhatsApp,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF1D7A44),
               foregroundColor: Colors.white,
+              disabledBackgroundColor: const Color(0xFF1D7A44).withValues(alpha: 0.6),
+              disabledForegroundColor: Colors.white,
               minimumSize: const Size(double.infinity, 46),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -284,39 +618,23 @@ class _MerchantCartCard extends StatelessWidget {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-            label: const Text('Pesan via WhatsApp'),
+            icon: isValidating
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+            label: Text(
+              isValidating ? 'Memvalidasi pesanan...' : 'Pesan via WhatsApp',
+            ),
           ),
         ],
       ),
     );
-  }
-
-  Future<void> _handleWhatsAppOrder(
-    BuildContext context,
-    MerchantCartGroup group,
-  ) async {
-    final result = await WhatsAppOrderLauncher.openOrderDraft(group);
-    if (!context.mounted || result.isSuccess) {
-      return;
-    }
-
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            result.errorMessage ?? 'Gagal membuka WhatsApp.',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          backgroundColor: AppColors.error,
-        ),
-      );
   }
 }
 
@@ -329,6 +647,7 @@ class _CartItemRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final product = item.product;
     final canDecrement = item.quantity > 1;
+    final canIncrement = item.quantity < CartStore.maxQuantityPerItem;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
@@ -412,18 +731,22 @@ class _CartItemRow extends StatelessWidget {
                     IconButton(
                       key: Key('cart_item_plus_${product.id}'),
                       tooltip: 'Tambah jumlah ${product.name}',
-                      onPressed: () =>
-                          CartStore.instance.incrementQuantity(product.id),
+                      onPressed: canIncrement
+                          ? () =>
+                              CartStore.instance.incrementQuantity(product.id)
+                          : null,
                       padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(
                         minWidth: 34,
                         minHeight: 36,
                       ),
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.add_rounded,
                         size: 16,
-                        color: AppColors.textPrimary,
+                        color: canIncrement
+                            ? AppColors.textPrimary
+                            : AppColors.iconMuted.withValues(alpha: 0.45),
                       ),
                     ),
                   ],
@@ -487,7 +810,11 @@ class _CartStockBadge extends StatelessWidget {
           AppColors.stockLimitedBg,
           AppColors.stockLimitedText,
         ),
-      ProductStockStatus.outOfStock => (
+      ProductStockStatus.preOrder => (
+          AppColors.stockPreOrderBg,
+          AppColors.stockPreOrderText,
+        ),
+      ProductStockStatus.outOfStock || ProductStockStatus.unknown => (
           AppColors.stockEmptyBg,
           AppColors.stockEmptyText,
         ),

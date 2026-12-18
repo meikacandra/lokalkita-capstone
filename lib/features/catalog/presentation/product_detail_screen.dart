@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/routes/app_routes.dart';
+import '../../../core/services/app_services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/state/demo_session.dart';
 import '../../cart/state/cart_store.dart';
 import '../data/sample_products.dart';
 import '../models/product.dart';
+import '../widgets/product_image_box.dart';
 
 /// Layar Detail Produk (Customer Mobile / 05 · Detail Produk).
 class ProductDetailScreen extends StatefulWidget {
@@ -24,8 +27,71 @@ class ProductDetailScreen extends StatefulWidget {
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
   int _quantity = 1;
+  bool _isLoading = false;
+  bool _isNotFound = false;
+  String? _errorMessage;
+  Product? _remoteProduct;
+  int _loadSeq = 0;
 
-  Product? get _product => SampleProducts.findById(widget.productId);
+  bool get _isOnline =>
+      AppServices.instance.isOnline &&
+      AppServices.instance.discoveryRepository != null;
+
+  Product? get _product =>
+      _isOnline ? _remoteProduct : SampleProducts.findById(widget.productId);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isOnline) {
+      _loadProductDetail();
+    }
+  }
+
+  Future<void> _loadProductDetail() async {
+    final repo = AppServices.instance.discoveryRepository;
+    if (repo == null) {
+      return;
+    }
+
+    final seq = ++_loadSeq;
+    setState(() {
+      _isLoading = true;
+      _isNotFound = false;
+      _errorMessage = null;
+    });
+
+    try {
+      final product = await repo.getProductDetail(widget.productId);
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _remoteProduct = product;
+        _isLoading = false;
+        _isNotFound = false;
+        _errorMessage = null;
+      });
+    } on ApiException catch (err) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _isNotFound = err.isNotFound;
+        _errorMessage = err.isNotFound ? null : err.message;
+      });
+    } catch (_) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _errorMessage =
+            'Gagal memuat detail produk. Periksa koneksi Anda dan coba lagi.';
+      });
+    }
+  }
 
   void _decrementQuantity() {
     if (_quantity <= 1) {
@@ -37,6 +103,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   void _incrementQuantity() {
+    if (_quantity >= CartStore.maxQuantityPerItem) {
+      return;
+    }
     setState(() {
       _quantity++;
     });
@@ -49,6 +118,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       quantity: addedQuantity,
     );
     if (!added) {
+      _showSnackBar(
+        message: 'Jumlah item telah mencapai batas maksimum atau produk tidak tersedia.',
+        backgroundColor: AppColors.error,
+      );
       return;
     }
 
@@ -72,8 +145,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     );
   }
 
-  void _handleLogout() {
+  Future<void> _handleLogout() async {
+    await AppServices.instance.sessionController?.logout();
     DemoSession.clear();
+    if (!mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     Navigator.of(context).pushNamedAndRemoveUntil(
       AppRoutes.login,
@@ -119,20 +196,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 onBack: () => Navigator.of(context).pop(),
                 onLogout: _handleLogout,
               ),
-              Expanded(
-                child: product == null
-                    ? const Center(
-                        child: Text(
-                          'Produk tidak ditemukan.',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      )
-                    : _buildProductContent(product),
-              ),
+              Expanded(child: _buildBody(product)),
             ],
           ),
         ),
@@ -141,8 +205,80 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     );
   }
 
+  Widget _buildBody(Product? product) {
+    if (_isOnline && _isLoading && product == null) {
+      return const Center(
+        child: CircularProgressIndicator(
+          key: Key('product_detail_loading_indicator'),
+          color: AppColors.brandGreen,
+        ),
+      );
+    }
+
+    if (_isOnline && _errorMessage != null && product == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_rounded, size: 36, color: AppColors.error),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 14,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                key: const Key('product_detail_retry_button'),
+                onPressed: _loadProductDetail,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.brandGreen,
+                  side: const BorderSide(color: AppColors.brandGreen, width: 1.2),
+                ),
+                child: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (product == null || _isNotFound) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Produk tidak ditemukan atau sudah tidak tersedia.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final content = _buildProductContent(product);
+    if (_isOnline) {
+      return RefreshIndicator(
+        color: AppColors.brandGreen,
+        onRefresh: _loadProductDetail,
+        child: content,
+      );
+    }
+    return content;
+  }
+
   Widget _buildProductContent(Product product) {
-    final isOutOfStock = product.stockStatus == ProductStockStatus.outOfStock;
+    final isUnavailable = !product.stockStatus.isOrderable;
 
     return SingleChildScrollView(
       key: const Key('product_detail_scroll_view'),
@@ -176,15 +312,31 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(
-                product.formattedPrice,
-                style: TextStyle(
-                  color: isOutOfStock
-                      ? AppColors.stockEmptyText
-                      : AppColors.brandGreen,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                ),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    product.formattedPrice,
+                    style: TextStyle(
+                      color: isUnavailable
+                          ? AppColors.stockEmptyText
+                          : AppColors.brandGreen,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  if (_isOnline)
+                    Text(
+                      '/ ${product.unit}',
+                      key: const Key('product_detail_unit_text'),
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -236,8 +388,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   Widget _buildBottomBar(Product product) {
-    final isOutOfStock = product.stockStatus == ProductStockStatus.outOfStock;
-    final canDecrement = !isOutOfStock && _quantity > 1;
+    final isUnavailable = !product.stockStatus.isOrderable;
+    final canDecrement = !isUnavailable && _quantity > 1;
+    final canIncrement =
+        !isUnavailable && _quantity < CartStore.maxQuantityPerItem;
 
     return Container(
       decoration: const BoxDecoration(
@@ -255,7 +409,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               Container(
                 height: 48,
                 decoration: BoxDecoration(
-                  color: isOutOfStock
+                  color: isUnavailable
                       ? AppColors.stockEmptyBg
                       : AppColors.cardBackground,
                   borderRadius: BorderRadius.circular(12),
@@ -288,7 +442,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         key: const Key('detail_qty_value'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: isOutOfStock
+                          color: isUnavailable
                               ? AppColors.stockEmptyText
                               : AppColors.textPrimary,
                           fontSize: 15,
@@ -299,7 +453,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     IconButton(
                       key: const Key('detail_qty_plus_button'),
                       tooltip: 'Tambah jumlah',
-                      onPressed: isOutOfStock ? null : _incrementQuantity,
+                      onPressed: canIncrement ? _incrementQuantity : null,
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(
                         minWidth: 38,
@@ -308,9 +462,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       icon: Icon(
                         Icons.add_rounded,
                         size: 18,
-                        color: isOutOfStock
-                            ? AppColors.iconMuted.withValues(alpha: 0.45)
-                            : AppColors.textPrimary,
+                        color: canIncrement
+                            ? AppColors.textPrimary
+                            : AppColors.iconMuted.withValues(alpha: 0.45),
                       ),
                     ),
                   ],
@@ -321,7 +475,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 child: ElevatedButton(
                   key: const Key('detail_add_to_cart_button'),
                   onPressed:
-                      isOutOfStock ? null : () => _handleAddToCart(product),
+                      isUnavailable ? null : () => _handleAddToCart(product),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryButton,
                     foregroundColor: Colors.white,
@@ -450,49 +604,14 @@ class _DetailPhoto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final imageAsset = product.imageAsset;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        height: 215,
-        width: double.infinity,
-        color: product.placeholderColor,
-        child: imageAsset != null
-            ? Image.asset(
-                imageAsset,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const _DetailPhotoPlaceholder(),
-              )
-            : const _DetailPhotoPlaceholder(),
-      ),
-    );
-  }
-}
-
-class _DetailPhotoPlaceholder extends StatelessWidget {
-  const _DetailPhotoPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(
-          Icons.image_outlined,
-          size: 36,
-          color: AppColors.iconMuted,
-        ),
-        SizedBox(height: 8),
-        Text(
-          'Foto Produk',
-          style: TextStyle(
-            color: AppColors.textSecondary,
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
+    return ProductImageBox(
+      height: 215,
+      borderRadius: 18,
+      placeholderColor: product.placeholderColor,
+      imageUrl: product.imageUrl,
+      imageAsset: product.imageAsset,
+      iconSize: 36,
+      labelFontSize: 13,
     );
   }
 }
@@ -538,7 +657,11 @@ class _DetailStockBadge extends StatelessWidget {
           AppColors.stockLimitedBg,
           AppColors.stockLimitedText,
         ),
-      ProductStockStatus.outOfStock => (
+      ProductStockStatus.preOrder => (
+          AppColors.stockPreOrderBg,
+          AppColors.stockPreOrderText,
+        ),
+      ProductStockStatus.outOfStock || ProductStockStatus.unknown => (
           AppColors.stockEmptyBg,
           AppColors.stockEmptyText,
         ),
@@ -582,22 +705,12 @@ class _MerchantSummaryCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: AppColors.heroGreen,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              product.merchantInitials,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
+          MerchantAvatarBox(
+            size: 44,
+            borderRadius: 12,
+            initials: product.merchantInitials,
+            fontSize: 15,
+            logoUrl: product.merchantLogoUrl,
           ),
           const SizedBox(width: 12),
           Expanded(

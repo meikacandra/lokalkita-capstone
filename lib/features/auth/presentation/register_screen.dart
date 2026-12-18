@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/routes/app_routes.dart';
+import '../../../core/services/app_services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/lokal_kita_banner.dart';
@@ -28,6 +30,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _hasSubmitted = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -50,7 +53,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
     });
   }
 
-  void _handleSubmit() {
+  Future<void> _handleSubmit() async {
+    if (_isSubmitting) {
+      return;
+    }
+
     if (!_hasSubmitted) {
       setState(() {
         _hasSubmitted = true;
@@ -63,10 +70,69 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     FocusScope.of(context).unfocus();
-    _showFeedbackSnackBar(
-      message: 'Form valid. Pendaftaran belum terhubung ke server.',
-      backgroundColor: AppColors.primaryButton,
-    );
+
+    final services = AppServices.instance;
+    if (services.isDemo || services.authRepository == null) {
+      _showFeedbackSnackBar(
+        message: 'Form valid. Pendaftaran belum terhubung ke server.',
+        backgroundColor: AppColors.primaryButton,
+      );
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      final result = await services.authRepository!.register(
+        fullName: _fullNameController.text.trim(),
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+      if (!mounted) {
+        return;
+      }
+
+      _showFeedbackSnackBar(
+        message: result.message,
+        backgroundColor: AppColors.primaryButton,
+      );
+
+      final navigator = Navigator.of(context);
+      final openedFrom = ModalRoute.of(context)?.settings.arguments;
+      if (openedFrom == AppRoutes.login && navigator.canPop()) {
+        navigator.pop();
+      } else {
+        navigator.pushReplacementNamed(AppRoutes.login);
+      }
+    } on ApiException catch (err) {
+      if (!mounted) {
+        return;
+      }
+      final detailMsg = err.fieldMessage('email') ??
+          err.fieldMessage('password') ??
+          err.fieldMessage('fullName') ??
+          err.message;
+      _showFeedbackSnackBar(
+        message: detailMsg,
+        backgroundColor: AppColors.error,
+      );
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      _showFeedbackSnackBar(
+        message: 'Terjadi kesalahan saat mendaftarkan akun. Silakan coba lagi.',
+        backgroundColor: AppColors.error,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
   }
 
   void _handleLoginTap() {
@@ -264,8 +330,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
               const SizedBox(height: 22),
               ElevatedButton(
                 key: const Key('register_submit_button'),
-                onPressed: _handleSubmit,
-                child: const Text('Daftar Sekarang'),
+                onPressed: _isSubmitting ? null : _handleSubmit,
+                child: _isSubmitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Daftar Sekarang'),
               ),
               const SizedBox(height: 20),
               const Divider(),

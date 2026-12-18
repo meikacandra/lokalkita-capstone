@@ -57,7 +57,29 @@ class CartStore extends ChangeNotifier {
 
   static final CartStore instance = CartStore._();
 
+  static const int maxQuantityPerItem = 99;
+  static const int maxItemsPerMerchant = 50;
+
   final Map<String, CartItem> _itemsById = <String, CartItem>{};
+  String? _accountScope;
+
+  String? get accountScope => _accountScope;
+
+  /// Mengisolasi keranjang berdasarkan akun/mode aktif. Jika akun atau mode
+  /// berubah, keranjang sebelumnya langsung dibersihkan.
+  void switchAccountScope(String scope) {
+    if (_accountScope != null && _accountScope != scope && _itemsById.isNotEmpty) {
+      _itemsById.clear();
+      _accountScope = scope;
+      notifyListeners();
+      return;
+    }
+    _accountScope = scope;
+  }
+
+  void resetAccountScope() {
+    _accountScope = null;
+  }
 
   bool get isEmpty => _itemsById.isEmpty;
 
@@ -91,18 +113,73 @@ class CartStore extends ChangeNotifier {
     }).toList(growable: false);
   }
 
-  /// Menambahkan produk ke keranjang; mengakumulasi jumlah jika ID produk sama.
+  /// Mengambil kelompok keranjang untuk satu UMKM tertentu jika masih ada.
+  MerchantCartGroup? groupByMerchantId(String merchantId) {
+    for (final group in groupedByMerchant) {
+      if (group.merchantId == merchantId) {
+        return group;
+      }
+    }
+    return null;
+  }
+
+  /// Menghasilkan sidik snapshot deterministik untuk mendeteksi perubahan keranjang
+  /// saat validasi server sedang berlangsung.
+  String groupSignature(String merchantId) {
+    final group = groupByMerchantId(merchantId);
+    if (group == null) {
+      return '';
+    }
+    return group.items
+        .map((item) => '${item.product.id}:${item.quantity}:${item.product.price}')
+        .join('|');
+  }
+
+  /// Memperbarui harga lokal item terkait HANYA setelah konsumen menyetujui
+  /// perubahan harga terbaru dari server (`409 PRICE_CHANGED`).
+  void updateItemPrices(Map<String, int> updatedPricesByProductId) {
+    var changed = false;
+    updatedPricesByProductId.forEach((productId, newPrice) {
+      final existing = _itemsById[productId];
+      if (existing != null && newPrice > 0 && existing.product.price != newPrice) {
+        _itemsById[productId] = existing.copyWith(
+          product: existing.product.copyWith(price: newPrice),
+        );
+        changed = true;
+      }
+    });
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  /// Menambahkan produk ke keranjang; mengakumulasi jumlah jika ID produk sama
+  /// sambil menegakkan batas maksimal 99 unit/item dan 50 item unik/UMKM.
   bool addItem(Product product, {int quantity = 1}) {
-    if (product.stockStatus == ProductStockStatus.outOfStock || quantity <= 0) {
+    if (!product.stockStatus.isOrderable || quantity <= 0) {
       return false;
     }
 
     final existing = _itemsById[product.id];
     if (existing != null) {
+      final nextQty = existing.quantity + quantity;
+      if (nextQty > maxQuantityPerItem) {
+        return false;
+      }
       _itemsById[product.id] = existing.copyWith(
-        quantity: existing.quantity + quantity,
+        product: product,
+        quantity: nextQty,
       );
     } else {
+      if (quantity > maxQuantityPerItem) {
+        return false;
+      }
+      final currentMerchantItemCount = _itemsById.values
+          .where((item) => item.product.merchantId == product.merchantId)
+          .length;
+      if (currentMerchantItemCount >= maxItemsPerMerchant) {
+        return false;
+      }
       _itemsById[product.id] = CartItem(
         product: product,
         quantity: quantity,
@@ -113,10 +190,10 @@ class CartStore extends ChangeNotifier {
     return true;
   }
 
-  /// Menambah jumlah item sebesar 1 berdasarkan ID produk.
+  /// Menambah jumlah item sebesar 1 berdasarkan ID produk (maksimal 99).
   void incrementQuantity(String productId) {
     final existing = _itemsById[productId];
-    if (existing == null) {
+    if (existing == null || existing.quantity >= maxQuantityPerItem) {
       return;
     }
     _itemsById[productId] = existing.copyWith(quantity: existing.quantity + 1);

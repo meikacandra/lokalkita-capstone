@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/routes/app_routes.dart';
+import '../../../core/services/app_services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/state/demo_session.dart';
@@ -9,11 +11,13 @@ import '../../cart/services/whatsapp_order_launcher.dart';
 import '../../cart/state/cart_store.dart';
 import '../data/sample_merchants.dart';
 import '../data/sample_products.dart';
+import '../models/discovery_models.dart';
 import '../models/product.dart';
 import '../widgets/product_card.dart';
+import '../widgets/product_image_box.dart';
 
 /// Layar Profil UMKM (Customer Mobile / 06 · Profil UMKM).
-class MerchantProfileScreen extends StatelessWidget {
+class MerchantProfileScreen extends StatefulWidget {
   const MerchantProfileScreen({
     super.key,
     required this.merchantId,
@@ -21,39 +25,173 @@ class MerchantProfileScreen extends StatelessWidget {
 
   final String merchantId;
 
-  Future<void> _handleChatWhatsApp(
-    BuildContext context,
-    MerchantContact merchant,
-  ) async {
+  @override
+  State<MerchantProfileScreen> createState() => _MerchantProfileScreenState();
+}
+
+class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
+  bool _isLoading = false;
+  bool _isLoadingMore = false;
+  bool _isNotFound = false;
+  String? _errorMessage;
+  MerchantContact? _remoteMerchant;
+  List<Product> _remoteProducts = const <Product>[];
+  PaginationMeta _paginationMeta = const PaginationMeta(
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 0,
+  );
+  int _loadSeq = 0;
+
+  bool get _isOnline =>
+      AppServices.instance.isOnline &&
+      AppServices.instance.discoveryRepository != null;
+
+  MerchantContact? get _merchant =>
+      _isOnline ? _remoteMerchant : SampleMerchants.findById(widget.merchantId);
+
+  List<Product> get _products => _isOnline
+      ? _remoteProducts
+      : SampleProducts.findByMerchantId(widget.merchantId);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isOnline) {
+      _loadMerchantData();
+    }
+  }
+
+  Future<void> _loadMerchantData() async {
+    final repo = AppServices.instance.discoveryRepository;
+    if (repo == null) {
+      return;
+    }
+
+    final seq = ++_loadSeq;
+    setState(() {
+      _isLoading = true;
+      _isNotFound = false;
+      _errorMessage = null;
+    });
+
+    try {
+      final results = await Future.wait<dynamic>([
+        repo.getMerchantProfile(widget.merchantId),
+        repo.getMerchantProducts(widget.merchantId, page: 1, limit: 20),
+      ]);
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      final merchant = results[0] as MerchantContact;
+      final productsPage = results[1] as PaginatedProducts;
+      setState(() {
+        _remoteMerchant = merchant;
+        _remoteProducts = productsPage.items;
+        _paginationMeta = productsPage.meta;
+        _isLoading = false;
+        _isNotFound = false;
+        _errorMessage = null;
+      });
+    } on ApiException catch (err) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _isNotFound = err.isNotFound;
+        _errorMessage = err.isNotFound ? null : err.message;
+      });
+    } catch (_) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _errorMessage =
+            'Gagal memuat profil UMKM. Periksa koneksi Anda dan coba lagi.';
+      });
+    }
+  }
+
+  Future<void> _loadMoreProducts() async {
+    final repo = AppServices.instance.discoveryRepository;
+    if (repo == null || _isLoadingMore || !_paginationMeta.hasNextPage) {
+      return;
+    }
+
+    final seq = _loadSeq;
+    setState(() {
+      _isLoadingMore = true;
+    });
+
+    try {
+      final nextPage = await repo.getMerchantProducts(
+        widget.merchantId,
+        page: _paginationMeta.page + 1,
+        limit: 20,
+      );
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      final seen = _remoteProducts.map((p) => p.id).toSet();
+      setState(() {
+        _remoteProducts = <Product>[
+          ..._remoteProducts,
+          for (final item in nextPage.items)
+            if (seen.add(item.id)) item,
+        ];
+        _paginationMeta = nextPage.meta;
+        _isLoadingMore = false;
+      });
+    } on ApiException catch (err) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoadingMore = false;
+      });
+      _showSnackBar(message: err.message, backgroundColor: AppColors.error);
+    } catch (_) {
+      if (!mounted || seq != _loadSeq) {
+        return;
+      }
+      setState(() {
+        _isLoadingMore = false;
+      });
+    }
+  }
+
+  Future<void> _handleChatWhatsApp(MerchantContact merchant) async {
     final result = await WhatsAppOrderLauncher.openGeneralChat(
       merchantId: merchant.id,
       merchantName: merchant.name,
+      directPhoneNumber: _isOnline ? merchant.whatsappNumber : null,
     );
-    if (!context.mounted || result.isSuccess) {
+    if (!mounted || result.isSuccess) {
       return;
     }
 
     _showSnackBar(
-      context,
       message: result.errorMessage ?? 'Gagal membuka WhatsApp.',
       backgroundColor: AppColors.error,
     );
   }
 
-  void _handleAddProduct(BuildContext context, Product product) {
+  void _handleAddProduct(Product product) {
     final added = CartStore.instance.addItem(product, quantity: 1);
     if (!added) {
       return;
     }
     final total = CartStore.instance.quantityOf(product.id);
     _showSnackBar(
-      context,
       message: '1 ${product.name} ditambahkan ke keranjang (Total: $total).',
       backgroundColor: AppColors.primaryButton,
     );
   }
 
-  void _handleOpenProductDetail(BuildContext context, Product product) {
+  void _handleOpenProductDetail(Product product) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     Navigator.of(context).pushNamed(
       AppRoutes.productDetail,
@@ -61,8 +199,12 @@ class MerchantProfileScreen extends StatelessWidget {
     );
   }
 
-  void _handleLogout(BuildContext context) {
+  Future<void> _handleLogout() async {
+    await AppServices.instance.sessionController?.logout();
     DemoSession.clear();
+    if (!mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     Navigator.of(context).pushNamedAndRemoveUntil(
       AppRoutes.login,
@@ -70,8 +212,7 @@ class MerchantProfileScreen extends StatelessWidget {
     );
   }
 
-  void _showSnackBar(
-    BuildContext context, {
+  void _showSnackBar({
     required String message,
     required Color backgroundColor,
   }) {
@@ -95,10 +236,8 @@ class MerchantProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final merchant = SampleMerchants.findById(merchantId);
-    final products = SampleProducts.findByMerchantId(merchantId);
-    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-    final cardExtent = 266 * textScale.clamp(1.0, 1.35);
+    final merchant = _merchant;
+    final products = _products;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppTheme.lightSystemUiOverlayStyle,
@@ -112,121 +251,214 @@ class MerchantProfileScreen extends StatelessWidget {
                   ScaffoldMessenger.of(context).hideCurrentSnackBar();
                   Navigator.of(context).pop();
                 },
-                onLogout: () => _handleLogout(context),
+                onLogout: _handleLogout,
               ),
-              Expanded(
-                child: merchant == null
-                    ? const Center(
-                        child: Text(
-                          'Profil UMKM tidak ditemukan.',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      )
-                    : CustomScrollView(
-                        key: const Key('merchant_profile_scroll_view'),
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                            sliver: SliverToBoxAdapter(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _MerchantIdentityCard(
-                                    merchant: merchant,
-                                    onChatWhatsApp: () =>
-                                        _handleChatWhatsApp(context, merchant),
-                                  ),
-                                  const SizedBox(height: 14),
-                                  _MerchantStoryCard(story: merchant.story),
-                                  const SizedBox(height: 18),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Katalog ${merchant.name}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: AppColors.textPrimary,
-                                            fontSize: 16.5,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: -0.2,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${products.length} produk',
-                                        style: const TextStyle(
-                                          color: AppColors.brandGreen,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (products.isEmpty)
-                            const SliverPadding(
-                              padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
-                              sliver: SliverToBoxAdapter(
-                                child: Text(
-                                  'Belum ada produk yang ditampilkan untuk UMKM ini.',
-                                  style: TextStyle(
-                                    color: AppColors.textSecondary,
-                                    fontSize: 13.5,
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                              sliver: SliverGrid(
-                                gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  crossAxisSpacing: 12,
-                                  mainAxisSpacing: 12,
-                                  mainAxisExtent: cardExtent,
-                                ),
-                                delegate: SliverChildBuilderDelegate(
-                                  (context, index) {
-                                    final product = products[index];
-                                    return ProductCard(
-                                      key: Key(
-                                        'merchant_product_card_${product.id}',
-                                      ),
-                                      product: product,
-                                      showAddButton: true,
-                                      onTap: () => _handleOpenProductDetail(
-                                        context,
-                                        product,
-                                      ),
-                                      onAddToCart: () =>
-                                          _handleAddProduct(context, product),
-                                    );
-                                  },
-                                  childCount: products.length,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
+              Expanded(child: _buildBody(merchant, products)),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildBody(MerchantContact? merchant, List<Product> products) {
+    if (_isOnline && _isLoading && merchant == null) {
+      return const Center(
+        child: CircularProgressIndicator(
+          key: Key('merchant_profile_loading_indicator'),
+          color: AppColors.brandGreen,
+        ),
+      );
+    }
+
+    if (_isOnline && _errorMessage != null && merchant == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_rounded, size: 36, color: AppColors.error),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 14,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                key: const Key('merchant_profile_retry_button'),
+                onPressed: _loadMerchantData,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.brandGreen,
+                  side: const BorderSide(color: AppColors.brandGreen, width: 1.2),
+                ),
+                child: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (merchant == null || _isNotFound) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Profil UMKM tidak ditemukan atau sudah tidak aktif.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final cardExtent = 266 * textScale.clamp(1.0, 1.35);
+    final totalProductCount = _isOnline
+        ? (_paginationMeta.total > 0
+            ? _paginationMeta.total
+            : products.length)
+        : products.length;
+
+    final scrollView = CustomScrollView(
+      key: const Key('merchant_profile_scroll_view'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _MerchantIdentityCard(
+                  merchant: merchant,
+                  onChatWhatsApp: () => _handleChatWhatsApp(merchant),
+                ),
+                const SizedBox(height: 14),
+                _MerchantStoryCard(story: merchant.story),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Katalog ${merchant.name}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '$totalProductCount produk',
+                      style: const TextStyle(
+                        color: AppColors.brandGreen,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (products.isEmpty)
+          const SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                'Belum ada produk yang ditampilkan untuk UMKM ini.',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 13.5,
+                ),
+              ),
+            ),
+          )
+        else ...[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                mainAxisExtent: cardExtent,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final product = products[index];
+                  return ProductCard(
+                    key: Key('merchant_product_card_${product.id}'),
+                    product: product,
+                    showAddButton: true,
+                    onTap: () => _handleOpenProductDetail(product),
+                    onAddToCart: () => _handleAddProduct(product),
+                  );
+                },
+                childCount: products.length,
+              ),
+            ),
+          ),
+          if (_isOnline && _paginationMeta.hasNextPage)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              sliver: SliverToBoxAdapter(
+                child: OutlinedButton(
+                  key: const Key('merchant_products_load_more_button'),
+                  onPressed: _isLoadingMore ? null : _loadMoreProducts,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.brandGreen,
+                    side: const BorderSide(
+                      color: AppColors.brandGreen,
+                      width: 1.2,
+                    ),
+                    minimumSize: const Size(double.infinity, 44),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: _isLoadingMore
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.brandGreen,
+                          ),
+                        )
+                      : const Text('Muat Lebih Banyak'),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+
+    if (_isOnline) {
+      return RefreshIndicator(
+        color: AppColors.brandGreen,
+        onRefresh: _loadMerchantData,
+        child: scrollView,
+      );
+    }
+
+    return scrollView;
   }
 }
 
@@ -351,22 +583,12 @@ class _MerchantIdentityCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: AppColors.heroGreen,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  merchant.initials,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+              MerchantAvatarBox(
+                size: 56,
+                borderRadius: 14,
+                initials: merchant.initials,
+                fontSize: 20,
+                logoUrl: merchant.logoUrl,
               ),
               const SizedBox(width: 14),
               Expanded(

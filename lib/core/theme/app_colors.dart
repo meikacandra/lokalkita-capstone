@@ -40,6 +40,8 @@ abstract final class AppColors {
   static const Color stockAvailableText = Color(0xFF137333);
   static const Color stockLimitedBg = Color(0xFFFEF3C7);
   static const Color stockLimitedText = Color(0xFFB45309);
+  static const Color stockPreOrderBg = Color(0xFFEFF6FF);
+  static const Color stockPreOrderText = Color(0xFF1D4ED8);
   static const Color stockEmptyBg = Color(0xFFF1F5F9);
   static const Color stockEmptyText = Color(0xFF64748B);
 

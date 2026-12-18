@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/routes/app_routes.dart';
+import '../../../core/services/app_services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/lokal_kita_banner.dart';
@@ -25,6 +27,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _obscurePassword = true;
   bool _hasSubmitted = false;
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final notice =
+          AppServices.instance.sessionController?.consumeSessionExpiredNotice();
+      if (notice != null && notice.trim().isNotEmpty) {
+        _showErrorSnackBar(notice);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -39,7 +57,11 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
-  void _handleSubmit() {
+  Future<void> _handleSubmit() async {
+    if (_isSubmitting) {
+      return;
+    }
+
     if (!_hasSubmitted) {
       setState(() {
         _hasSubmitted = true;
@@ -52,12 +74,73 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     FocusScope.of(context).unfocus();
-    DemoSession.start(email: _emailController.text.trim());
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    Navigator.of(context).pushNamedAndRemoveUntil(
-      AppRoutes.home,
-      (_) => false,
-    );
+
+    final services = AppServices.instance;
+    if (services.isDemo || services.sessionController == null) {
+      DemoSession.start(email: _emailController.text.trim());
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        AppRoutes.home,
+        (_) => false,
+      );
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      await services.sessionController!.login(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        AppRoutes.home,
+        (_) => false,
+      );
+    } on ApiException catch (err) {
+      if (!mounted) {
+        return;
+      }
+      _showErrorSnackBar(err.message);
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      _showErrorSnackBar(
+        'Terjadi kesalahan saat masuk. Periksa koneksi Anda dan coba lagi.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  void _showErrorSnackBar(String message) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          backgroundColor: AppColors.error,
+        ),
+      );
   }
 
   void _handleRegisterTap() {
@@ -193,8 +276,17 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 22),
               ElevatedButton(
                 key: const Key('login_submit_button'),
-                onPressed: _handleSubmit,
-                child: const Text('Masuk'),
+                onPressed: _isSubmitting ? null : _handleSubmit,
+                child: _isSubmitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Masuk'),
               ),
               const SizedBox(height: 20),
               const Divider(),

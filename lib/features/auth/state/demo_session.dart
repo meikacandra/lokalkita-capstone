@@ -14,11 +14,19 @@ abstract final class DemoSession {
   static void start({required String email}) {
     _isActive = true;
     _email = email;
+    CartStore.instance.switchAccountScope('demo:${email.trim().toLowerCase()}');
   }
 
   static void clear() {
     _isActive = false;
     _email = null;
     CartStore.instance.clear();
+    CartStore.instance.resetAccountScope();
+  }
+
+  /// Membersihkan penanda Demo Mode tanpa menghapus keranjang milik akun Online aktif.
+  static void clearWithoutCartReset() {
+    _isActive = false;
+    _email = null;
   }
 }

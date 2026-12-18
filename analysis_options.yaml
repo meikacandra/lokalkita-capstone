@@ -13,6 +13,8 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    - lokalkita-backend/**
+    - .local_backups/**
 
 linter:
   # The lint rules applied to this project can be customized in the
