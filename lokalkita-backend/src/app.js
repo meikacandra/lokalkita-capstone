@@ -6,7 +6,10 @@ import { createAuthenticateMiddleware } from './middlewares/authenticate.js';
 import { authorizeRoles } from './middlewares/authorize.js';
 import { errorHandlerMiddleware } from './middlewares/error_handler.js';
 import { notFoundMiddleware } from './middlewares/not_found.js';
+import { createAdminService } from './modules/admin/admin.service.js';
 import { createAuthService } from './modules/auth/auth.service.js';
+import { createDiscoveryService } from './modules/discovery/discovery.service.js';
+import { createUmkmService } from './modules/umkm/umkm.service.js';
 import { createApiV1Router } from './routes/index.js';
 import { sendError } from './utils/api_response.js';
 
@@ -24,6 +27,9 @@ export function createApp({
   bcryptRounds = 12,
   authUserStore = null,
   findUserById = null,
+  adminService: injectedAdminService = null,
+  discoveryService: injectedDiscoveryService = null,
+  umkmService: injectedUmkmService = null,
   mountTestRoutes = null,
 } = {}) {
   const app = express();
@@ -92,6 +98,11 @@ export function createApp({
     });
   }
 
+  const adminService = injectedAdminService || (pool ? createAdminService({ pool }) : null);
+  const discoveryService =
+    injectedDiscoveryService || (pool ? createDiscoveryService({ pool }) : null);
+  const umkmService = injectedUmkmService || (pool ? createUmkmService({ pool }) : null);
+
   // Mount /api/v1 routes
   app.use(
     '/api/v1',
@@ -100,6 +111,9 @@ export function createApp({
       authService,
       authenticateMiddleware,
       authRateLimitConfig,
+      adminService,
+      discoveryService,
+      umkmService,
     })
   );
 

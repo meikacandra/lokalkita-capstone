@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "test": "node --test tests/*.test.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
     "db:check": "node database/check_connection.js",
     "db:check:runtime": "node database/check_connection.js --role=runtime",
     "db:migrate": "node database/run_migrations.js",
