@@ -14,10 +14,14 @@ const PLACEHOLDER_PATTERN = /<[^>]+>|replace-with-/i;
 
 const TRACKED_ENV_NAMES = [
   'NODE_ENV',
+  'HOST',
   'PORT',
+  'TRUST_PROXY',
+  'DB_POOL_MAX',
   'MIGRATION_DATABASE_URL',
   'DATABASE_URL',
   'DATABASE_CA_PATH',
+  'DATABASE_CA_CERT',
   'JWT_SECRET',
   'JWT_EXPIRES_IN',
   'SEED_ADMIN_EMAIL',
@@ -86,6 +90,32 @@ function loadTlsOptions(connectionUrl) {
 
   if (isLocalHost && sslMode === 'disable') {
     return false;
+  }
+
+  const rawCaCert = process.env.DATABASE_CA_CERT?.trim() || '';
+  if (isConfiguredValue(rawCaCert)) {
+    let caContent = rawCaCert.replace(/\\n/g, '\n');
+    if (!/BEGIN CERTIFICATE/.test(caContent)) {
+      const decoded = Buffer.from(rawCaCert, 'base64').toString('utf8');
+      if (/BEGIN CERTIFICATE/.test(decoded)) {
+        caContent = decoded;
+      }
+    }
+    if (/PRIVATE KEY/i.test(caContent)) {
+      throw new Error(
+        'DATABASE_CA_CERT tidak boleh berisi private key; gunakan hanya public CA certificate.'
+      );
+    }
+    if (!/BEGIN CERTIFICATE/.test(caContent)) {
+      throw new Error(
+        'DATABASE_CA_CERT tidak berisi sertifikat PEM yang valid (BEGIN CERTIFICATE).'
+      );
+    }
+
+    return {
+      ca: caContent,
+      rejectUnauthorized: true,
+    };
   }
 
   const rawCaPath = process.env.DATABASE_CA_PATH?.trim() || '';

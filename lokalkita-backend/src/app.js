@@ -22,6 +22,8 @@ export function createApp({
   corsOrigins = [],
   rateLimitConfig = { windowMs: 15 * 60 * 1000, max: 100 },
   authRateLimitConfig = { windowMs: 15 * 60 * 1000, max: 15 },
+  trustProxy = 0,
+  skipHealthRateLimit = false,
   checkReadiness = async () => false,
   pool = null,
   jwtConfig = null,
@@ -40,6 +42,10 @@ export function createApp({
 
   // Disable unnecessary framework-identifying header
   app.disable('x-powered-by');
+
+  // Trust only the explicitly verified reverse-proxy hop count (e.g., 1 on Render; 0/false locally).
+  // Never blindly set trust proxy = true to prevent arbitrary X-Forwarded-For spoofing.
+  app.set('trust proxy', trustProxy > 0 ? trustProxy : false);
 
   // Security headers
   app.use(helmet());
@@ -70,6 +76,7 @@ export function createApp({
     limit: rateLimitConfig.max,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
+    skip: (req) => skipHealthRateLimit && req.path === '/health',
     handler(_req, res) {
       return sendError(res, {
         statusCode: 429,

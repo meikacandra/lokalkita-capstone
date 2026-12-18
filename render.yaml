@@ -1,0 +1,43 @@
+# Secret-free Render Web Service reference configuration for LokalKita Backend.
+# No Render PostgreSQL database is provisioned here; LokalKita uses its existing Supabase PostgreSQL database.
+# Set DATABASE_URL and JWT_SECRET securely in the Render Dashboard (sync: false).
+services:
+  - type: web
+    name: lokalkita-api
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: lokalkita-backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/v1/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: 22.20.0
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DB_POOL_MAX
+        value: "10"
+      - key: DATABASE_CA_PATH
+        value: ./certs/prod-ca-2021.crt
+      - key: JWT_EXPIRES_IN
+        value: 24h
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "900000"
+      - key: RATE_LIMIT_MAX
+        value: "100"
+      - key: AUTH_RATE_LIMIT_MAX
+        value: "15"
+      - key: BCRYPT_ROUNDS
+        value: "12"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false

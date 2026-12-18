@@ -54,6 +54,18 @@ const runtimeEnvSchema = z.object({
     .min(10)
     .max(14)
     .default(12),
+  TRUST_PROXY: z.coerce
+    .number()
+    .int('TRUST_PROXY harus berupa bilangan bulat jumlah proxy hop (0..5).')
+    .min(0, 'TRUST_PROXY minimal 0.')
+    .max(5, 'TRUST_PROXY maksimal 5.')
+    .optional(),
+  DB_POOL_MAX: z.coerce
+    .number()
+    .int('DB_POOL_MAX harus berupa bilangan bulat.')
+    .min(1, 'DB_POOL_MAX minimal 1.')
+    .max(20, 'DB_POOL_MAX maksimal 20.')
+    .default(10),
   JWT_EXPIRES_IN: z.string().trim().min(1).default('24h'),
   JWT_ISSUER: z.string().trim().min(1).default('lokalkita-api'),
   JWT_AUDIENCE: z.string().trim().min(1).default('lokalkita-clients'),
@@ -141,6 +153,11 @@ export function loadRuntimeEnv({ requireDatabase = true, requireJwt = true } = {
     RATE_LIMIT_MAX: process.env.RATE_LIMIT_MAX || undefined,
     AUTH_RATE_LIMIT_MAX: process.env.AUTH_RATE_LIMIT_MAX || undefined,
     BCRYPT_ROUNDS: process.env.BCRYPT_ROUNDS || undefined,
+    TRUST_PROXY:
+      process.env.TRUST_PROXY !== undefined && process.env.TRUST_PROXY.trim() !== ''
+        ? process.env.TRUST_PROXY.trim()
+        : undefined,
+    DB_POOL_MAX: process.env.DB_POOL_MAX || undefined,
     JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || undefined,
     JWT_ISSUER: process.env.JWT_ISSUER || undefined,
     JWT_AUDIENCE: process.env.JWT_AUDIENCE || undefined,
@@ -166,10 +183,21 @@ export function loadRuntimeEnv({ requireDatabase = true, requireJwt = true } = {
     validatedJwtSecret = validateJwtSecret(process.env.JWT_SECRET);
   }
 
+  const trustProxy =
+    parsed.data.TRUST_PROXY !== undefined
+      ? parsed.data.TRUST_PROXY
+      : parsed.data.NODE_ENV === 'production'
+        ? 1
+        : 0;
+  const skipHealthRateLimit = parsed.data.NODE_ENV === 'production';
+
   return Object.freeze({
     nodeEnv: parsed.data.NODE_ENV,
     host: parsed.data.HOST,
     port: parsed.data.PORT,
+    trustProxy,
+    dbPoolMax: parsed.data.DB_POOL_MAX,
+    skipHealthRateLimit,
     corsOrigins,
     bcryptRounds: parsed.data.BCRYPT_ROUNDS,
     rateLimit: Object.freeze({

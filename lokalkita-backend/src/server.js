@@ -18,11 +18,13 @@ async function startServer() {
     process.exit(1);
   }
 
-  const pool = createDatabasePool(config.database);
+  const pool = createDatabasePool(config.database, { max: config.dbPoolMax });
   const app = createApp({
     corsOrigins: config.corsOrigins,
     rateLimitConfig: config.rateLimit,
     authRateLimitConfig: config.authRateLimit,
+    trustProxy: config.trustProxy,
+    skipHealthRateLimit: config.skipHealthRateLimit,
     checkReadiness: () => checkDatabaseReadiness(pool),
     pool,
     jwtConfig: config.jwt,
@@ -35,10 +37,10 @@ async function startServer() {
       `[LokalKita API] Running in ${config.nodeEnv} mode at http://${displayHost}:${config.port}/api/v1`
     );
     console.log(
-      `[LokalKita API] Runtime DB role configured (${config.database.envVarName}, TLS strict=${Boolean(config.database.ssl)})`
+      `[LokalKita API] Runtime DB role configured (${config.database.envVarName}, TLS strict=${Boolean(config.database.ssl)}, poolMax=${config.dbPoolMax})`
     );
     console.log(
-      `[LokalKita API] Auth enabled (JWT HS256, expiresIn=${config.jwt.expiresIn}, CORS allowlist=${config.corsOrigins.length})`
+      `[LokalKita API] Security enabled (JWT HS256, expiresIn=${config.jwt.expiresIn}, trustProxy=${config.trustProxy}, CORS allowlist=${config.corsOrigins.length})`
     );
   });
 

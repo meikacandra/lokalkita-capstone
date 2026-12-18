@@ -7,7 +7,7 @@ const { Pool } = pg;
  * Creates a shared pg.Pool bound exclusively to the restricted runtime DATABASE_URL
  * with strict TLS verification preserved from Phase 2.
  */
-export function createDatabasePool(dbConfig) {
+export function createDatabasePool(dbConfig, { max = 10 } = {}) {
   if (!dbConfig || dbConfig.role !== 'runtime') {
     throw new Error(
       'Runtime pool wajib menggunakan konfigurasi role "runtime" (DATABASE_URL).'
@@ -17,7 +17,7 @@ export function createDatabasePool(dbConfig) {
   const pool = new Pool({
     connectionString: dbConfig.connectionString,
     ssl: dbConfig.ssl,
-    max: 10,
+    max,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
     statement_timeout: 15000,
