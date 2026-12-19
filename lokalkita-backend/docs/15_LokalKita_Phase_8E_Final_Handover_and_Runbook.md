@@ -128,25 +128,90 @@ flowchart LR
 
 ---
 
-## 6. Capstone Demonstration Runbook (Panduan Presentasi Sidang)
+## 6. Capstone Demonstration Runbook (Panduan Presentasi Sidang & Demo Day)
 
-### Persiapan 5 Menit Sebelum Demo
-1. **Bangunkan Railway Serverless (Warm-up Ping):** Buka di browser atau Postman:
-   - `GET https://lokalkita-capstone-production.up.railway.app/api/v1/health` → pastikan `200 OK`
-   - `GET https://lokalkita-capstone-production.up.railway.app/api/v1/ready` → pastikan `200 OK` (`"database": "up"`)
-2. Pastikan HP Android (`LokalKita v1.0.0`) terhubung ke internet (Wi-Fi / data seluler) dan WhatsApp aktif di HP.
-3. Siapkan Postman Collection (`lokalkita-backend/postman/LokalKita_API_Collection.postman_collection.json`) jika penguji ingin melihat manajemen Admin API atau uji `PRICE_CHANGED` secara langsung.
+### A. Instalasi & Verifikasi `scrcpy` (Windows — Resmi Genymobile)
+```powershell
+# 1. Periksa winget & instalasi resmi scrcpy
+winget --version
+winget install --exact --id Genymobile.scrcpy
 
-### Alur Demo 5–7 Menit di HP Android
-1. **Autentikasi Nyata:** Buka LokalKita → tunjukkan validasi form → daftarkan akun konsumen baru (diarahkan ke Login tanpa auto-login) → masuk dengan akun tersebut.
-2. **Beranda & Penemuan Lokal:** Tunjukkan Beranda dinamis (Wilayah Populer `Kecamatan Pauh`, spotlight `Dapur Uni Rani`, 5 kategori, dan `Produk UMKM Pilihan` dengan foto produk HTTPS).
-3. **Katalog, Pencarian & Filter:** Buka tab Katalog (6 produk lengkap dengan 4 status stok) → cari `"uni rani"` → kombinasikan filter `Padang Barat` + `Minuman` → tekan `Reset`.
-4. **Detail Produk & Profil UMKM:** Buka `Brownies Cokelat Panggang` (tunjukkan harga/unit, timestamp WIB, foto produk) → buka `Profil UMKM` `Dapur Uni Rani` (cerita usaha, alamat, katalog toko) → kembali ke Detail dan tambah 2 Brownies. Tunjukkan juga `Totebag Tenun Songket` (`Pre-order`) dan `Keripik Sanjai Balado Crisp` (`Habis`, tombol nonaktif).
-5. **Keranjang Multi-UMKM & WhatsApp Click-to-Chat:** Tambah 1 Bolu & 2 Kopi → buka Keranjang (badge `5`, 2 kelompok UMKM: `Rp125.000` & `Rp44.000`) → ubah jumlah untuk melihat subtotal dinamis → tekan `Pesan via WhatsApp` untuk menunjukkan validasi harga sisi server dan draf pesan WhatsApp siap kirim (**berhenti sebelum menekan Kirim** saat memakai kontak contoh).
-6. **Persistensi Sesi & Keamanan Logout:** Tutup aplikasi & buka kembali (sesi pulih otomatis via `flutter_secure_storage`) → tekan `Keluar` (sesi & keranjang dibersihkan, tombol Back tidak kembali ke Beranda).
+# 2. Buka terminal PowerShell baru, lalu verifikasi PATH & versi
+scrcpy --version
+```
+*(Terverifikasi terpasang pada laptop presentasi: `scrcpy 5.0.1` dengan `SDL 3.4.18` & decoding hardware `direct3d11 / d3d11va`.)*
 
-### Kontingensi Jika Internet Kampus Bermasalah
-- Jalankan **Demo Mode Offline** (`flutter run --dart-define=APP_MODE=demo`) yang menggunakan data contoh lokal + 4 foto produk lokal WebP tanpa memerlukan koneksi internet.
+### B. Prosedur Koneksi Perangkat & Otorisasi USB Debugging
+1. Sambungkan HP Android **`2602DPT53G`** (`YT4P89TOBEMNLVUW`) ke laptop menggunakan kabel USB data yang stabil.
+2. Pada HP, pastikan **Opsi Pengembang → Debugging USB (USB Debugging)** aktif dan pilih **Izinkan / Selalu izinkan dari komputer ini** jika dialog RSA fingerprint muncul.
+3. **Khusus Xiaomi / HyperOS (untuk kontrol mouse & keyboard dari laptop):** aktifkan **Setelan → Setelan Tambahan → Opsi Pengembang → Debugging USB (Setelan keamanan) / USB debugging (Security settings)**. *(Jika opsi ini tidak diaktifkan, video mirroring tetap berjalan normal dan navigasi tetap bisa dilakukan dengan menyentuh layar HP secara langsung.)*
+4. Verifikasi perangkat & pastikan tidak ada ketergantungan backend lokal:
+   ```powershell
+   C:\Android\platform-tools\adb.exe devices -l
+   C:\Android\platform-tools\adb.exe -s YT4P89TOBEMNLVUW reverse --list
+   ```
+   Pastikan `YT4P89TOBEMNLVUW` berstatus `device` dan daftar `reverse` kosong.
+
+### C. Perintah Peluncuran `scrcpy` (Mirroring Layar HP ke Laptop)
+```powershell
+$env:ADB = 'C:\Android\platform-tools\adb.exe'
+scrcpy -s YT4P89TOBEMNLVUW --window-title "LokalKita Demo Day (2602DPT53G)" --stay-awake
+```
+- Opsi tampilan proyektor yang lebih ringan (opsional): tambahkan `--max-size 1280`
+- Opsi mirror-only tanpa injeksi input (jika kendali langsung di layar HP): tambahkan `--no-control`
+
+### D. Kontrol Mouse & Keyboard pada Jendela `scrcpy`
+- **Klik kiri / tahan & geser:** Tap / scroll layar aplikasi.
+- **Scroll wheel mouse:** Menggulir Katalog, Beranda, Detail Produk, atau Keranjang.
+- **Klik kanan atau `Alt + B`:** Tombol **Back** Android.
+- **`Alt + H`:** Tombol **Home** Android.
+- **`Alt + S`:** App Switcher (Recent Apps).
+- **`Ctrl + C` / `Ctrl + V`:** Salin & tempel teks (berguna saat mengetik email demo).
+- **Mengetik di keyboard laptop:** Langsung mengisi kolom input Flutter yang sedang fokus.
+
+### E. Troubleshooting Screen Mirroring
+- **`adb shell` atau `scrcpy` macet setelah USB idle/sleep:** Jalankan `C:\Android\platform-tools\adb.exe -s YT4P89TOBEMNLVUW reconnect`, tunggu 2 detik, lalu jalankan ulang `scrcpy`.
+- **Konflik versi ADB (`adb server version mismatch`):** Selalu set `$env:ADB = 'C:\Android\platform-tools\adb.exe'` sebelum menjalankan `scrcpy`.
+- **Klik mouse / ketikan keyboard tidak merespons (`SecurityException: INJECT_EVENTS` pada Xiaomi HyperOS):** Aktifkan **Debugging USB (Setelan keamanan)** di Opsi Pengembang, **atau** biarkan mirroring aktif (`--no-control`) dan operasikan aplikasi langsung dari layar HP.
+- **Layar hitam saat mirroring dimulai:** Buka kunci layar HP (`PIN`/sidik jari) — Android menyembunyikan layar kunci/konten terlindungi saat perangkat terkunci.
+- **Kabel longgar / disconnect saat presentasi:** Gunakan port USB laptop yang tidak longgar, hindari menggerakkan kabel saat demo, dan tetap aktifkan `--stay-awake`.
+
+### F. Persiapan Cloud 5 Menit Sebelum Demo (Railway Warm-Up & Credit Check)
+1. **Bangunkan Railway Serverless (Warm-up Ping):** Karena App Sleeping aktif, permintaan pertama setelah tidur mengalami cold-start ~5 detik (`5,499 ms` terukur), lalu respons hangat ~`100–530 ms`. Jalankan:
+   ```powershell
+   Invoke-RestMethod https://lokalkita-capstone-production.up.railway.app/api/v1/health
+   Invoke-RestMethod https://lokalkita-capstone-production.up.railway.app/api/v1/ready
+   ```
+   Pastikan keduanya mengembalikan `success: true` dan `database: "up"`.
+2. **Periksa Sisa Kredit & Masa Aktif Railway Trial:** Buka Railway Dashboard → proyek **`loving-adaptation`** → **Usage / Billing** untuk memastikan sisa hari Trial & saldo kredit `$5` mencukupi untuk hari presentasi *(jangan upgrade ke paket berbayar)*.
+3. Pastikan HP Android (`LokalKita v1.0.0`) terhubung ke internet (Wi-Fi / hotspot stabil) dan WhatsApp terpasang.
+4. Siapkan Postman Collection (`lokalkita-backend/postman/LokalKita_API_Collection.postman_collection.json`) bila penguji ingin melihat uji endpoint Admin atau skenario `PRICE_CHANGED`.
+
+### G. Alur Demo Presentasi 5–7 Menit (Production Online Mode)
+1. **Autentikasi Nyata (~1 menit):** Buka `LokalKita` → tunjukkan validasi form → daftarkan akun konsumen demo (diarahkan ke Login tanpa auto-login) → masuk dengan akun tersebut.
+2. **Beranda & Penemuan Lokal (~1 menit):** Tunjukkan Beranda dinamis (Wilayah Populer `Kecamatan Pauh`, spotlight `Dapur Uni Rani`, 5 kategori, dan `Produk UMKM Pilihan` dengan foto produk HTTPS dari Supabase Storage).
+3. **Katalog, Pencarian & Filter (~1 menit):** Buka tab Katalog (6 produk lengkap dengan 4 status stok) → cari `"uni rani"` → kombinasikan filter `Padang Barat` + `Minuman` → tekan `Reset`.
+4. **Detail Produk & Profil UMKM (~1 menit):** Buka `Brownies Cokelat Panggang` (harga/unit, timestamp WIB, foto produk) → buka `Profil UMKM` `Dapur Uni Rani` (avatar inisial `UR`, cerita usaha, katalog toko) → kembali ke Detail dan tambah 2 Brownies. Tunjukkan `Totebag Tenun Songket` (`Pre-order`) dan `Keripik Sanjai Balado Crisp` (`Habis`, tombol nonaktif).
+5. **Keranjang Multi-UMKM, Validasi Server & WhatsApp Click-to-Chat (~1.5 menit):** Tambah 1 Bolu & 2 Kopi → buka Keranjang (badge `5`, 2 kelompok UMKM: `Dapur Uni Rani Rp125.000` & `Kopi Ranah Minang Rp44.000`) → ubah jumlah untuk melihat subtotal dinamis → tekan `Pesan via WhatsApp` untuk menunjukkan validasi server `POST /api/v1/cart/validate` dan draf pesan WhatsApp siap kirim (**berhenti sebelum menekan Kirim**).
+6. **Persistensi Sesi & Keamanan Logout (~30 detik):** Tutup aplikasi & buka kembali (sesi pulih otomatis via `flutter_secure_storage`) → tekan `Keluar` (sesi & keranjang dibersihkan, tombol Back tidak kembali ke Beranda).
+
+### H. Prosedur Kontingensi Offline Demo Mode (Tanpa Menimpa APK Produksi)
+- **Status Artefak Saat Ini:**
+  - `build/app/outputs/flutter-apk/LokalKita-v1.0.0-production-release.apk` adalah build **Production Online Mode** (`APP_MODE=online` → Railway HTTPS). **Jangan pernah menimpa atau mengubah mode APK ini.**
+  - `build/app/outputs/flutter-apk/app-debug.apk` yang ada saat ini berasal dari build Local Online Mode Phase 7.5 (`http://127.0.0.1:3000/api/v1`), **bukan** APK offline Demo Mode.
+  - Sumber kode Demo Mode (`SampleProducts`) beserta `4` foto produk WebP lokal (`assets/images/products/*.webp`) tetap terjaga dan lulus `45/45` pengujian.
+- **Cara Paling Aman Menjalankan Fallback Offline Jika Internet Kampus Mati Total:**
+  1. **Pilihan Utama (Direkomendasikan — tanpa menyentuh HP produksi):** Jalankan Demo Mode secara langsung pada **HP cadangan atau Android Emulator** di laptop:
+     ```powershell
+     flutter run --dart-define=APP_MODE=demo
+     ```
+  2. **Pilihan Alternatif (Menyiapkan APK Fallback Terpisah sebelum Demo Day):** Bangun APK debug Demo Mode ke nama file terpisah agar tidak menimpa `LokalKita-v1.0.0-production-release.apk`:
+     ```powershell
+     $env:GRADLE_USER_HOME = 'D:\.gradle'
+     flutter build apk --debug --dart-define=APP_MODE=demo
+     Copy-Item build\app\outputs\flutter-apk\app-debug.apk build\app\outputs\flutter-apk\LokalKita-v1.0.0-demo-offline-debug.apk
+     ```
+     *(Catatan: Karena Application ID sama `id.lokalkita.lokal_kita`, pasang APK fallback ini di perangkat cadangan/emulator agar tidak perlu menghapus APK rilis produksi dari HP utama `2602DPT53G`.)*
 
 ---
 
