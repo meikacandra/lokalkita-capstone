@@ -6,8 +6,10 @@ import '../../../core/routes/app_routes.dart';
 import '../../../core/services/app_services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/centered_success_popup.dart';
 import '../../auth/state/demo_session.dart';
 import '../../cart/state/cart_store.dart';
+import '../../consumer/presentation/consumer_main_screen.dart';
 import '../data/sample_products.dart';
 import '../models/product.dart';
 import '../widgets/product_image_box.dart';
@@ -27,6 +29,7 @@ class ProductDetailScreen extends StatefulWidget {
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
   int _quantity = 1;
+  bool _isAddingToCart = false;
   bool _isLoading = false;
   bool _isNotFound = false;
   String? _errorMessage;
@@ -111,30 +114,65 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     });
   }
 
-  void _handleAddToCart(Product product) {
+  Future<void> _handleAddToCart(Product product) async {
+    if (_isAddingToCart) {
+      return;
+    }
+    setState(() {
+      _isAddingToCart = true;
+    });
+
     final addedQuantity = _quantity;
     final added = CartStore.instance.addItem(
       product,
       quantity: addedQuantity,
     );
     if (!added) {
-      _showSnackBar(
-        message: 'Jumlah item telah mencapai batas maksimum atau produk tidak tersedia.',
-        backgroundColor: AppColors.error,
-      );
+      if (mounted) {
+        setState(() {
+          _isAddingToCart = false;
+        });
+        _showSnackBar(
+          message:
+              'Jumlah item telah mencapai batas maksimum atau produk tidak tersedia.',
+          backgroundColor: AppColors.error,
+        );
+      }
       return;
     }
 
-    final totalInCart = CartStore.instance.quantityOf(product.id);
-    setState(() {
-      _quantity = 1;
-    });
+    if (mounted) {
+      setState(() {
+        _quantity = 1;
+      });
+    }
 
-    _showSnackBar(
-      message:
-          '$addedQuantity ${product.name} ditambahkan ke keranjang (Total: $totalInCart).',
-      backgroundColor: AppColors.primaryButton,
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    await CenteredSuccessPopup.show(
+      context,
+      title: 'Berhasil Ditambahkan!',
+      message: 'Produk telah masuk ke keranjang belanja.',
+      supportingText: 'Kembali ke katalog...',
+      dialogKey: const Key('add_to_cart_success_popup'),
     );
+
+    if (!mounted) {
+      return;
+    }
+
+    ConsumerMainScreen.requestCatalogTab();
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.popUntil(
+        (route) => route.settings.name == AppRoutes.home || route.isFirst,
+      );
+    }
+
+    if (mounted) {
+      setState(() {
+        _isAddingToCart = false;
+      });
+    }
   }
 
   void _handleMerchantProfileTap(Product product) {
@@ -474,8 +512,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               Expanded(
                 child: ElevatedButton(
                   key: const Key('detail_add_to_cart_button'),
-                  onPressed:
-                      isUnavailable ? null : () => _handleAddToCart(product),
+                  onPressed: (isUnavailable || _isAddingToCart)
+                      ? null
+                      : () => _handleAddToCart(product),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryButton,
                     foregroundColor: Colors.white,

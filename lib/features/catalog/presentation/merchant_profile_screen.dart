@@ -6,6 +6,7 @@ import '../../../core/routes/app_routes.dart';
 import '../../../core/services/app_services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/centered_success_popup.dart';
 import '../../auth/state/demo_session.dart';
 import '../../cart/services/whatsapp_order_launcher.dart';
 import '../../cart/state/cart_store.dart';
@@ -179,16 +180,28 @@ class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
     );
   }
 
-  void _handleAddProduct(Product product) {
+  bool _isAddingProduct = false;
+
+  Future<void> _handleAddProduct(Product product) async {
+    if (_isAddingProduct) {
+      return;
+    }
     final added = CartStore.instance.addItem(product, quantity: 1);
     if (!added) {
       return;
     }
-    final total = CartStore.instance.quantityOf(product.id);
-    _showSnackBar(
-      message: '1 ${product.name} ditambahkan ke keranjang (Total: $total).',
-      backgroundColor: AppColors.primaryButton,
-    );
+    _isAddingProduct = true;
+    try {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      await CenteredSuccessPopup.show(
+        context,
+        title: 'Berhasil Ditambahkan!',
+        message: 'Produk telah masuk ke keranjang belanja.',
+        dialogKey: const Key('add_to_cart_success_popup'),
+      );
+    } finally {
+      _isAddingProduct = false;
+    }
   }
 
   void _handleOpenProductDetail(Product product) {

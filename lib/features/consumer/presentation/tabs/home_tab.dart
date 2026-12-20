@@ -4,6 +4,7 @@ import '../../../../core/network/api_exception.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/services/app_services.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/centered_success_popup.dart';
 import '../../../cart/state/cart_store.dart';
 import '../../../catalog/data/sample_products.dart';
 import '../../../catalog/models/discovery_models.dart';
@@ -211,28 +212,28 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
-  void _handleQuickAdd(Product product) {
+  bool _isQuickAdding = false;
+
+  Future<void> _handleQuickAdd(Product product) async {
+    if (_isQuickAdding) {
+      return;
+    }
     final added = CartStore.instance.addItem(product, quantity: 1);
     if (!added) {
       return;
     }
-    final total = CartStore.instance.quantityOf(product.id);
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            '1 ${product.name} ditambahkan ke keranjang (Total: $total).',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          backgroundColor: AppColors.primaryButton,
-        ),
+    _isQuickAdding = true;
+    try {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      await CenteredSuccessPopup.show(
+        context,
+        title: 'Berhasil Ditambahkan!',
+        message: 'Produk telah masuk ke keranjang belanja.',
+        dialogKey: const Key('add_to_cart_success_popup'),
       );
+    } finally {
+      _isQuickAdding = false;
+    }
   }
 
   @override

@@ -204,6 +204,8 @@ void main() {
       await tester.tap(
         find.byKey(const Key('product_card_add_$_productUuid2')),
       );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1300));
       await tester.pumpAndSettle();
       expect(CartStore.instance.quantityOf(_productUuid2), 1);
     });

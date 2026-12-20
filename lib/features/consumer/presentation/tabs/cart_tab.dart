@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/app_services.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/centered_success_popup.dart';
 import '../../../cart/models/cart_validation_models.dart';
 import '../../../cart/services/cart_validation_service.dart';
 import '../../../cart/services/whatsapp_order_launcher.dart';
@@ -25,17 +26,234 @@ class CartTab extends StatefulWidget {
   State<CartTab> createState() => _CartTabState();
 }
 
-class _CartTabState extends State<CartTab> {
+class _PendingWhatsAppCheckout {
+  _PendingWhatsAppCheckout({
+    required this.merchantId,
+    required this.merchantName,
+    required this.orderedQuantitiesByProductId,
+  });
+
+  final String merchantId;
+  final String merchantName;
+  final Map<String, int> orderedQuantitiesByProductId;
+  bool isDialogVisible = false;
+  bool isProcessed = false;
+}
+
+class _CartTabState extends State<CartTab> with WidgetsBindingObserver {
   final Set<String> _validatingMerchantIds = <String>{};
+  _PendingWhatsAppCheckout? _pendingCheckout;
 
   bool get _isOnline =>
       AppServices.instance.isOnline &&
       AppServices.instance.cartValidationService != null;
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _promptOrderSentConfirmation();
+    }
+  }
+
+  void _recordPendingCheckout({
+    required String merchantId,
+    required String merchantName,
+    required Map<String, int> orderedQuantitiesByProductId,
+  }) {
+    if (orderedQuantitiesByProductId.isEmpty) {
+      return;
+    }
+    _pendingCheckout = _PendingWhatsAppCheckout(
+      merchantId: merchantId,
+      merchantName: merchantName,
+      orderedQuantitiesByProductId: Map<String, int>.unmodifiable(
+        orderedQuantitiesByProductId,
+      ),
+    );
+  }
+
+  bool _hasRemainingOrderedItems(_PendingWhatsAppCheckout pending) {
+    final currentGroup =
+        CartStore.instance.groupByMerchantId(pending.merchantId);
+    if (currentGroup == null || currentGroup.items.isEmpty) {
+      return false;
+    }
+    return currentGroup.items.any(
+      (item) => pending.orderedQuantitiesByProductId.containsKey(
+        item.product.id,
+      ),
+    );
+  }
+
+  Future<void> _promptOrderSentConfirmation() async {
+    final pending = _pendingCheckout;
+    if (!mounted ||
+        pending == null ||
+        pending.isDialogVisible ||
+        pending.isProcessed) {
+      return;
+    }
+
+    if (!_hasRemainingOrderedItems(pending)) {
+      _pendingCheckout = null;
+      return;
+    }
+
+    pending.isDialogVisible = true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) {
+        return Dialog(
+          key: const Key('wa_order_confirmation_dialog'),
+          backgroundColor: AppColors.cardBackground,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 26, 24, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 54,
+                  height: 54,
+                  decoration: const BoxDecoration(
+                    color: AppColors.stockAvailableBg,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.chat_rounded,
+                    size: 28,
+                    color: AppColors.brandGreen,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Sudah mengirim pesanan?',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 17.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Konfirmasi untuk menghapus produk yang telah dipesan dari keranjang.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.45,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    key: const Key('wa_confirm_sent_button'),
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryButton,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    child: const Text('Ya, sudah dikirim'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    key: const Key('wa_confirm_not_yet_button'),
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textPrimary,
+                      side: const BorderSide(color: AppColors.cardBorder),
+                      minimumSize: const Size.fromHeight(44),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    child: const Text('Belum'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (pending.isProcessed) {
+      return;
+    }
+    pending.isProcessed = true;
+    if (identical(_pendingCheckout, pending)) {
+      _pendingCheckout = null;
+    }
+
+    if (confirmed != true) {
+      return;
+    }
+
+    final removedUnits = CartStore.instance.removeOrderedSnapshot(
+      merchantId: pending.merchantId,
+      orderedQuantitiesByProductId: pending.orderedQuantitiesByProductId,
+    );
+
+    if (removedUnits > 0 && mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      await CenteredSuccessPopup.show(
+        context,
+        title: 'Pesanan Selesai!',
+        message: 'Produk yang telah dipesan dihapus dari keranjang.',
+        dialogKey: const Key('order_cleanup_success_popup'),
+      );
+    }
+  }
+
   Future<void> _handleWhatsAppOrder(MerchantCartGroup group) async {
     if (!_isOnline) {
+      final orderedSnapshot = <String, int>{
+        for (final item in group.items) item.product.id: item.quantity,
+      };
       final result = await WhatsAppOrderLauncher.openOrderDraft(group);
-      if (!mounted || result.isSuccess) {
+      if (!mounted) {
+        return;
+      }
+      if (result.isSuccess) {
+        _recordPendingCheckout(
+          merchantId: group.merchantId,
+          merchantName: group.merchantName,
+          orderedQuantitiesByProductId: orderedSnapshot,
+        );
         return;
       }
       _showSnackBar(
@@ -88,12 +306,22 @@ class _CartTabState extends State<CartTab> {
             return;
           }
 
+          final orderedSnapshot = <String, int>{
+            for (final item in currentGroup.items)
+              item.product.id: item.quantity,
+          };
           final launchResult =
               await WhatsAppOrderLauncher.openVerifiedOrderDraft(validated);
           if (!mounted) {
             return;
           }
-          if (!launchResult.isSuccess) {
+          if (launchResult.isSuccess) {
+            _recordPendingCheckout(
+              merchantId: currentGroup.merchantId,
+              merchantName: currentGroup.merchantName,
+              orderedQuantitiesByProductId: orderedSnapshot,
+            );
+          } else {
             _showSnackBar(
               launchResult.errorMessage ?? 'Gagal membuka WhatsApp.',
               backgroundColor: AppColors.error,

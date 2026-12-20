@@ -4,12 +4,13 @@ LokalKita adalah aplikasi katalog digital UMKM Kota Padang dengan fitur penemuan
 
 - **Production Cloud API (Railway — Singapore):** `https://lokalkita-capstone-production.up.railway.app/api/v1`
 - **Database & Catalog Imagery:** PostgreSQL 17.12 & Supabase Storage (`lokalkita-catalog`, public-read HTTPS WebP)
-- **Android Package:** `id.lokalkita.lokal_kita` (`v1.0.0+1`, minSdk 24 / Android 7.0+)
+- **Android Package:** `id.lokalkita.lokal_kita` (`v1.0.1+2`, minSdk 24 / Android 7.0+)
 
 ## Struktur Proyek
 
 - `/` — Aplikasi Flutter Android Konsumen (`lib/`, `android/`, `assets/images/products/`, `test/`)
 - `lokalkita-backend/` — Custom REST API (Node.js 22 ESM + Express 5 + PostgreSQL Supabase via `pg`)
+- `docs/` — Laporan rilis pasca-peluncuran (`LOKALKITA_V1_0_1_POST_RELEASE_AND_UX_UPDATE_REPORT.md`)
 - `lokalkita-backend/docs/` — Dokumentasi arsitektur, kontrak API, laporan verifikasi, dan Capstone Runbook (`00` – `15`)
 - `lokalkita-backend/postman/` — Koleksi Postman lengkap untuk 22 endpoint MVP
 

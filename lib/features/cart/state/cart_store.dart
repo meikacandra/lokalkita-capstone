@@ -217,6 +217,47 @@ class CartStore extends ChangeNotifier {
     }
   }
 
+  /// Menghapus hanya item dan jumlah yang termasuk dalam snapshot checkout
+  /// WhatsApp milik satu UMKM tertentu berdasarkan `merchantId` dan `productId`.
+  ///
+  /// Item milik UMKM lain (termasuk yang berbagi nomor WhatsApp sama) dan
+  /// tambahan jumlah yang dimasukkan setelah snapshot checkout tetap dipertahankan.
+  int removeOrderedSnapshot({
+    required String merchantId,
+    required Map<String, int> orderedQuantitiesByProductId,
+  }) {
+    if (orderedQuantitiesByProductId.isEmpty) {
+      return 0;
+    }
+
+    var removedUnits = 0;
+    for (final entry in orderedQuantitiesByProductId.entries) {
+      final orderedQty = entry.value;
+      if (orderedQty <= 0) {
+        continue;
+      }
+      final existing = _itemsById[entry.key];
+      if (existing == null || existing.product.merchantId != merchantId) {
+        continue;
+      }
+
+      if (existing.quantity <= orderedQty) {
+        _itemsById.remove(entry.key);
+        removedUnits += existing.quantity;
+      } else {
+        _itemsById[entry.key] = existing.copyWith(
+          quantity: existing.quantity - orderedQty,
+        );
+        removedUnits += orderedQty;
+      }
+    }
+
+    if (removedUnits > 0) {
+      notifyListeners();
+    }
+    return removedUnits;
+  }
+
   /// Mengosongkan seluruh item di keranjang (misalnya saat sesi demo berakhir).
   void clear() {
     if (_itemsById.isEmpty) {

@@ -22,6 +22,15 @@ class ConsumerMainScreen extends StatefulWidget {
 
   final bool showDemoNotice;
 
+  /// Sinyal ringan agar layar detail produk dapat mengembalikan pengguna ke tab
+  /// Katalog sambil mempertahankan filter, pencarian, dan pagination aktif.
+  static final ValueNotifier<int> _catalogReturnSignal = ValueNotifier<int>(0);
+
+  /// Meminta shell konsumen berpindah ke tab Katalog tanpa mereset filter aktif.
+  static void requestCatalogTab() {
+    _catalogReturnSignal.value++;
+  }
+
   @override
   State<ConsumerMainScreen> createState() => _ConsumerMainScreenState();
 }
@@ -37,6 +46,8 @@ class _ConsumerMainScreenState extends State<ConsumerMainScreen> {
 
   @override
   void dispose() {
+    ConsumerMainScreen._catalogReturnSignal
+        .removeListener(_handleCatalogReturnSignal);
     _catalogFilterController.dispose();
     super.dispose();
   }
@@ -44,6 +55,8 @@ class _ConsumerMainScreenState extends State<ConsumerMainScreen> {
   @override
   void initState() {
     super.initState();
+    ConsumerMainScreen._catalogReturnSignal
+        .addListener(_handleCatalogReturnSignal);
     if (widget.showDemoNotice) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _hasShownDemoNotice) {
@@ -68,6 +81,13 @@ class _ConsumerMainScreenState extends State<ConsumerMainScreen> {
           );
       });
     }
+  }
+
+  void _handleCatalogReturnSignal() {
+    if (!mounted) {
+      return;
+    }
+    _selectTab(_catalogTabIndex);
   }
 
   void _selectTab(int index) {

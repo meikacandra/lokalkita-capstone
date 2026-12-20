@@ -701,34 +701,46 @@ void main() {
           isNotNull,
         );
 
-        // Tambah 2 Brownies
+        // Tambah 2 Brownies -> tampilkan popup sukses terpusat lalu kembali ke katalog
         await tester.tap(find.byKey(const Key('detail_add_to_cart_button')));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
 
         expect(CartStore.instance.itemCount, 1);
         expect(CartStore.instance.quantityOf('prod-brownies-uni-rani'), 2);
+        expect(find.text('Berhasil Ditambahkan!'), findsOneWidget);
         expect(
-          find.text(
-            '2 Brownies Cokelat Panggang ditambahkan ke keranjang (Total: 2).',
-          ),
+          find.text('Produk telah masuk ke keranjang belanja.'),
           findsOneWidget,
         );
-        // Jumlah kembali ke 1 setelah ditambahkan
+        expect(find.text('Kembali ke katalog...'), findsOneWidget);
+
+        // Tunggu popup menutup otomatis dan kembali ke Katalog
+        await tester.pump(const Duration(milliseconds: 1300));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('catalog_scroll_view')), findsOneWidget);
+
+        // Buka kembali detail Brownies -> jumlah default kembali ke 1
+        await tester.tap(
+          find.byKey(const Key('product_card_prod-brownies-uni-rani')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('detail_qty_value')), findsOneWidget);
         expect(find.text('1'), findsOneWidget);
 
         // Tambah 1 Brownies lagi -> tetap 1 item dengan total jumlah 3
         await tester.tap(find.byKey(const Key('detail_add_to_cart_button')));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
 
         expect(CartStore.instance.itemCount, 1);
         expect(CartStore.instance.totalQuantity, 3);
         expect(CartStore.instance.quantityOf('prod-brownies-uni-rani'), 3);
-        expect(
-          find.text(
-            '1 Brownies Cokelat Panggang ditambahkan ke keranjang (Total: 3).',
-          ),
-          findsOneWidget,
-        );
+        expect(find.text('Berhasil Ditambahkan!'), findsOneWidget);
+
+        await tester.pump(const Duration(milliseconds: 1300));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('catalog_scroll_view')), findsOneWidget);
       },
     );
 
@@ -796,10 +808,10 @@ void main() {
       }
 
       await tester.tap(find.byKey(const Key('detail_add_to_cart_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1300));
       await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('product_detail_back_button')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('catalog_scroll_view')), findsOneWidget);
     }
 
     testWidgets(
@@ -1226,6 +1238,8 @@ void main() {
         await tester.ensureVisible(addBoluButton);
         await tester.pumpAndSettle();
         await tester.tap(addBoluButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1300));
         await tester.pumpAndSettle();
 
         expect(CartStore.instance.quantityOf('prod-bolu-pisang-uni-rani'), 1);
@@ -1482,6 +1496,8 @@ void main() {
 
         // Tambah 1 Brownies dari Produk UMKM Pilihan di Beranda
         await tester.tap(addBrowniesButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1300));
         await tester.pumpAndSettle();
         expect(CartStore.instance.quantityOf('prod-brownies-uni-rani'), 1);
 
